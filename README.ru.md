@@ -6,6 +6,10 @@
 
 [English version](README.md)
 
+<p align="center">
+  <img src="docs/screenshot.png" width="420" alt="Окно Happ RU Split">
+</p>
+
 ## Как это работает
 
 TUN-режим Happ (ядро Xray) ставит маршрут по умолчанию в интерфейс `happ-xray`,
@@ -38,6 +42,26 @@ ip route replace <ru-префикс> via <физический шлюз> dev <ф
 за зарубежным CDN идут через туннель, зарубежные сайты в России — напрямую. Профили
 маршрутизации Happ продолжают работать, но добавлять тысячи CIDR в `directIp` больше
 не нужно.
+
+## Графический интерфейс и простой переключатель
+
+Откройте **Happ RU Split** в меню приложений (или выполните `happ-ru-split gui`).
+Окно показывает состояние в реальном времени (туннель Happ, физический шлюз,
+число префиксов, состояние службы) и содержит один большой переключатель:
+
+- **включено** — фоновая служба включена и работает; российские IPv4-адреса идут
+  напрямую, всё остальное — через туннель Happ;
+- **выключено** — служба отключена и остановлена, её маршруты удалены, весь
+  трафик идёт через Happ.
+
+Переключатель использует polkit (`pkexec`), поэтому обычный пользователь просто
+подтверждает системный запрос пароля; терминал не нужен. Состояние сохраняется
+после перезагрузки (systemd enable/disable). Если Happ ещё не подключён, окно
+показывает «Ожидание Happ», и разделение включится само, как только появится
+туннель.
+
+`sudo ./install.sh` добавляет пункт меню **Happ RU Split**, градиентную иконку и
+polkit-политику — больше ничего настраивать не нужно.
 
 ## Статус
 
@@ -97,6 +121,9 @@ GOOS=windows GOARCH=amd64 go build -o bin/happ-ru-split.exe ./cmd/happ-ru-split
 ## Требования
 
 - Linux с **systemd** и `ip` из iproute2 (nftables не нужен);
+- для GUI: графическая сессия (X11 или Wayland) с обычными библиотеками
+  EGL/Wayland/X11; для сборки из исходников также нужны dev-пакеты из раздела
+  [Сборка](#сборка);
 - десктопный [Happ](https://github.com/Happ-proxy/happ-desktop), включённый **TUN-режим**
   (по умолчанию в Happ; Proxy-режим не трогается);
 - root (systemd-юнит работает от root).
@@ -112,12 +139,15 @@ sudo ./install.sh
 
 `install.sh` устанавливает:
 
-- `/usr/local/bin/happ-ru-split`
+- `/usr/local/bin/happ-ru-split` (CLI, демон и GUI в одном бинарнике)
 - `/usr/local/share/happ-ru-split/ru_cidrs.txt`
 - `/etc/systemd/system/happ-ru-split.service` (запускается при загрузке, включён)
 - `/etc/systemd/system/happ-ru-split-update.{service,timer}` (еженедельное обновление списка)
+- `/usr/share/applications/happ-ru-split.desktop` + иконку (пункт меню **Happ RU Split**)
+- `/usr/share/polkit-1/actions/ru.happ.happ-ru-split.policy` (красивый запрос пароля для переключателя)
 
-После этого просто открой Happ и подключись как обычно. Через секунду после
+После этого запусти **Happ RU Split** из меню приложений (или `happ-ru-split gui`),
+переключи большой тумблер и открой Happ, подключись как обычно. Через секунду после
 поднятия туннеля `happ-ru-split status` покажет активные правила. **Никаких кнопок в
 Happ нажимать не нужно**: его профиль маршрутизации и подписка не трогаются.
 
@@ -146,6 +176,8 @@ happ-ru-split run [--list PATH] [--state PATH] [--debug] [--poll 30s]
 happ-ru-split status [--json]
 happ-ru-split cleanup                     # удалить все маршруты proto 66
 happ-ru-split update-cidrs [--list PATH]  # обновить список из ipverse/rir-ip
+happ-ru-split gui                         # открыть графическое окно
+happ-ru-split set-enabled on|off          # включить/выключить службу (root)
 happ-ru-split version
 ```
 
@@ -208,6 +240,8 @@ internal/daemon/            цикл событий, наблюдатели, с�
 internal/state/             состояние в /run/state.json
 internal/sys/               хелперы ОС (детект TUN Happ, физический шлюз)
 internal/backend/linux/     более конкретные маршруты proto 66 (Linux)
+internal/control/           статус и включение/выключение (systemctl/pkexec)
+internal/gui/               Gio GUI: тема, фон, окно, тест-снимок
 internal/backend/windows/   маршруты через netsh (базовый код, не тестирован); WFP в планах
 packaging/systemd/          юниты и таймер
 data/ru_cidrs.txt           встроенный список RU IPv4
@@ -216,10 +250,31 @@ tools/update-ru-cidrs.sh    обновление встроенного спис
 
 ## Сборка
 
+GUI сделан на [Gio](https://gioui.org) (чистый Go; cgo используется только для
+привязок X11/Wayland/EGL). Тег `novulkan` отключает необязательный Vulkan-бэкенд,
+поэтому заголовки Vulkan не нужны.
+
+Зависимости сборки в Debian/Ubuntu:
+
 ```sh
-go vet ./... && go test ./...
-go build -o bin/happ-ru-split ./cmd/happ-ru-split          # Linux
-GOOS=windows GOARCH=amd64 go build -o bin/happ-ru-split.exe ./cmd/happ-ru-split  # Windows
+sudo apt install gcc pkg-config libegl1-mesa-dev libwayland-dev \
+  libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libx11-xcb-dev \
+  libxcursor-dev libxfixes-dev
+```
+
+В Arch/Manjaro аналогичные пакеты: `base-devel pkgconf libegl wayland
+libxkbcommon libx11 libxcursor libxfixes` (обычно уже стоят в десктопной системе).
+
+```sh
+make build                 # бинарник Linux с GUI -> bin/happ-ru-split
+make test                  # go test -tags novulkan ./...
+GOOS=windows GOARCH=amd64 go build -tags novulkan -o bin/happ-ru-split.exe ./cmd/happ-ru-split  # Windows
+```
+
+Отрисовать снимок окна без дисплея (пригодится в CI/разработке):
+
+```sh
+SNAPSHOT=docs/screenshot.png go test -tags novulkan ./internal/gui -run TestSnapshot
 ```
 
 ## Лицензия

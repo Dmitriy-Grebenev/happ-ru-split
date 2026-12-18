@@ -21,7 +21,9 @@ import (
 	"time"
 
 	"example.com/happ-ru-split/internal/cidrs"
+	"example.com/happ-ru-split/internal/control"
 	"example.com/happ-ru-split/internal/daemon"
+	"example.com/happ-ru-split/internal/gui"
 	"example.com/happ-ru-split/internal/state"
 	"example.com/happ-ru-split/internal/sys"
 )
@@ -71,6 +73,10 @@ func run(args []string) int {
 		return cmdCleanup(rest)
 	case "update-cidrs":
 		return cmdUpdateCIDRs(rest)
+	case "gui":
+		return cmdGUI(rest)
+	case "set-enabled":
+		return cmdSetEnabled(rest)
 	case "version", "-v", "--version":
 		fmt.Println("happ-ru-split", version)
 		return 0
@@ -92,6 +98,8 @@ Usage:
   happ-ru-split status [flags] [--json]
   happ-ru-split cleanup [flags]        remove nftables table, ip rule and route
   happ-ru-split update-cidrs [--list PATH] [--url URL]
+  happ-ru-split gui                     open the graphical window
+  happ-ru-split set-enabled on|off      enable/disable the daemon (root)
   happ-ru-split version
 
 Flags:
@@ -250,6 +258,38 @@ func cmdCleanup(args []string) int {
 	}
 	_ = state.Save(cf.state, &state.Snapshot{})
 	fmt.Println("split rules removed")
+	return 0
+}
+
+func cmdGUI(args []string) int {
+	fs := flag.NewFlagSet("gui", flag.ContinueOnError)
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if err := gui.Run(version); err != nil {
+		fmt.Fprintln(os.Stderr, "gui:", err)
+		return 1
+	}
+	return 0
+}
+
+func cmdSetEnabled(args []string) int {
+	if len(args) != 1 || (args[0] != "on" && args[0] != "off") {
+		fmt.Fprintln(os.Stderr, "usage: happ-ru-split set-enabled on|off")
+		return 2
+	}
+	on := args[0] == "on"
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if err := control.ApplyEnabled(ctx, on); err != nil {
+		fmt.Fprintln(os.Stderr, "set-enabled:", err)
+		return 1
+	}
+	if on {
+		fmt.Println("split enabled")
+	} else {
+		fmt.Println("split disabled")
+	}
 	return 0
 }
 

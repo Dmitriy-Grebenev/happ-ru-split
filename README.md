@@ -7,6 +7,10 @@ proxy server, and without loading thousands of `ip route` entries into the kerne
 
 [Русская версия](README.ru.md)
 
+<p align="center">
+  <img src="docs/screenshot.png" width="420" alt="Happ RU Split window">
+</p>
+
 ## How it works
 
 Happ's TUN mode (Xray) installs a default route through the `happ-xray` interface,
@@ -38,6 +42,26 @@ The tool is a raw IP split (like AmneziaWG's `AllowedIPs`), not a domain split:
 `.ru` sites behind a foreign CDN go through the tunnel, foreign sites hosted in
 Russia go direct. Happy's own routing profiles still work, but adding thousands
 of CIDRs to `directIp` is no longer needed.
+
+## GUI and simple toggle
+
+Open **Happ RU Split** from the application menu (or run `happ-ru-split gui`).
+The window shows live status (Happ tunnel, physical uplink, prefix count,
+daemon state) and has one big switch:
+
+- **on** — the background daemon is enabled and running; Russian IPv4
+  destinations go directly while everything else follows the Happ tunnel.
+- **off** — the daemon is disabled and stopped, its routes are removed, and all
+  traffic goes through Happ.
+
+The switch uses polkit (`pkexec`) for elevation, so a normal desktop user just
+confirms the system password prompt once; no terminal is needed. The state
+persists across reboots (systemd enable/disable). If Happ is not connected yet,
+the window shows “Ожидание Happ” and the split starts automatically as soon as
+the tunnel appears.
+
+`sudo ./install.sh` adds the **Happ RU Split** menu entry, its gradient icon
+and the polkit policy, so there is nothing else to configure.
 
 ## Status
 
@@ -97,6 +121,9 @@ GOOS=windows GOARCH=amd64 go build -o bin/happ-ru-split.exe ./cmd/happ-ru-split
 ## Requirements
 
 - Linux with **systemd** and `ip` from iproute2 (no nftables needed);
+- for the GUI: a desktop session (X11 or Wayland) with the usual EGL/Wayland/X11
+  libraries; building from source also needs the development headers listed
+  under [Building](#building);
 - [Happ](https://github.com/Happ-proxy/happ-desktop) desktop version, **TUN
   mode** connected (Happ's default; Proxy mode is left alone);
 - root (the systemd unit runs as root).
@@ -112,12 +139,15 @@ sudo ./install.sh
 
 `install.sh` installs:
 
-- `/usr/local/bin/happ-ru-split`
+- `/usr/local/bin/happ-ru-split` (CLI, daemon and GUI in one binary)
 - `/usr/local/share/happ-ru-split/ru_cidrs.txt`
 - `/etc/systemd/system/happ-ru-split.service` (starts at boot, enabled)
 - `/etc/systemd/system/happ-ru-split-update.{service,timer}` (weekly list refresh)
+- `/usr/share/applications/happ-ru-split.desktop` + icon (menu entry **Happ RU Split**)
+- `/usr/share/polkit-1/actions/ru.happ.happ-ru-split.policy` (nice password prompt for the switch)
 
-Then open Happ and connect as usual. Within a second of the tunnel coming up,
+Then launch **Happ RU Split** from the app menu (or `happ-ru-split gui`) and
+flip the big switch. Open Happ and connect as usual. Within a second of the tunnel coming up,
 `happ-ru-split status` shows the split active. **No button to press in Happ**:
 its routing profile and subscription are not touched.
 
@@ -146,6 +176,8 @@ happ-ru-split run [--list PATH] [--state PATH] [--debug] [--poll 30s]
 happ-ru-split status [--json]
 happ-ru-split cleanup                     # remove all proto-66 routes
 happ-ru-split update-cidrs [--list PATH]  # refresh list from ipverse/rir-ip
+happ-ru-split gui                         # open the graphical window
+happ-ru-split set-enabled on|off          # enable/disable the daemon (root)
 happ-ru-split version
 ```
 
@@ -208,6 +240,8 @@ internal/daemon/            event loop, observers, signals
 internal/state/             /run state.json
 internal/sys/               OS helpers (Happ TUN detection, uplink)
 internal/backend/linux/     more-specific routes proto 66 (Linux)
+internal/control/           status + enable/disable (systemctl/pkexec)
+internal/gui/               Gio GUI: theme, background, window, snapshot test
 internal/backend/windows/   routes via netsh (untested base); WFP planned
 packaging/systemd/          units and timer
 data/ru_cidrs.txt           bundled RU IPv4 list
@@ -216,10 +250,31 @@ tools/update-ru-cidrs.sh    refresh the bundled list
 
 ## Building
 
+The GUI is built with [Gio](https://gioui.org) (pure Go; cgo is only used for
+the X11/Wayland/EGL bindings). `novulkan` disables the optional Vulkan backend
+so the Vulkan headers are not needed.
+
+Build dependencies on Debian/Ubuntu:
+
 ```sh
-go vet ./... && go test ./...
-go build -o bin/happ-ru-split ./cmd/happ-ru-split          # Linux
-GOOS=windows GOARCH=amd64 go build -o bin/happ-ru-split.exe ./cmd/happ-ru-split  # Windows
+sudo apt install gcc pkg-config libegl1-mesa-dev libwayland-dev \
+  libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libx11-xcb-dev \
+  libxcursor-dev libxfixes-dev
+```
+
+On Arch/Manjaro the equivalent packages are `base-devel pkgconf libegl wayland
+libxkbcommon libx11 libxcursor libxfixes` (usually already present on a desktop).
+
+```sh
+make build                 # Linux binary with GUI -> bin/happ-ru-split
+make test                  # go test -tags novulkan ./...
+GOOS=windows GOARCH=amd64 go build -tags novulkan -o bin/happ-ru-split.exe ./cmd/happ-ru-split  # Windows
+```
+
+Render a visual snapshot of the window offscreen (useful on headless CI/dev):
+
+```sh
+SNAPSHOT=docs/screenshot.png go test -tags novulkan ./internal/gui -run TestSnapshot
 ```
 
 ## License
