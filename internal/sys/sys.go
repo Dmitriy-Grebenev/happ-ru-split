@@ -4,10 +4,17 @@ package sys
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
 )
+
+// Uplink describes the physical default route used to bypass Happ's TUN.
+type Uplink struct {
+	Gateway netip.Addr
+	Device  string
+}
 
 // HappProcs are the process names that run Happ's TUN mode. Xray is the
 // default core (it creates a "happ-xray" TUN); sing-box and tun2proxy are
@@ -110,12 +117,6 @@ func hasHappVendorPath(s string) bool {
 		}
 	}
 	return false
-}
-
-// IsHappInterface reports whether name looks like a Happ TUN interface
-// (happ-xray, happ-tun, happ-wg, optionally with a suffix).
-func IsHappInterface(name string) bool {
-	return strings.HasPrefix(name, "happ-xray") || strings.HasPrefix(name, "happ-tun") || strings.HasPrefix(name, "happ-wg")
 }
 
 // Hash returns a short hex digest of the CIDR text, for change detection.

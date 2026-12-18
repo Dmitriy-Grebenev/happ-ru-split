@@ -44,12 +44,55 @@ ip route replace <ru-префикс> via <физический шлюз> dev <ф
 | Платформа | Статус |
 | --- | --- |
 | Linux (iproute2, маршруты proto 66) | ✅ работает |
-| Windows (WFP + маршруты) | 🚧 заглушка, см. `internal/backend/windows` |
+| Windows (маршруты; WFP пока нет) | ⚠️ базовый код, **на Windows не тестировался** (написан на Linux) |
 | macOS / Android | пока не планируется |
 
 Движок, работа со списком CIDR, CLI и демон — кроссплатформенные (Go); бэкенд
 Linux живёт в `internal/backend/linux`, бэкенд Windows подключается через те же
 интерфейсы.
+
+## Windows (экспериментально, не тестировалось)
+
+> **Внимание:** версия для Windows была написана на Linux, собрана кросс-компиляцией
+> (`GOOS=windows`) и **ни разу не запускалась на настоящей Windows**. Проверить её в
+> Windows-контейнере под Linux тоже невозможно (Windows-контейнерам нужно ядро
+> Windows). Это базовый каркас, который нужно допилить и отладить на Windows.
+
+Что уже есть в `internal/backend/windows` / `internal/sys/windows.go`:
+
+- определение TUN-адаптера Happ по имени (`happ-*` / содержит `happ` + `tun`,
+  `xray`, `wg`; можно переопределить через `HAPP_RU_SPLIT_IFACE=<имя адаптера>`);
+- физический шлюз по умолчанию из `route.exe print -4`;
+- пакет более конкретных маршрутов для RU-префиксов через физический шлюз,
+  сгенерированный скриптом для `netsh -f` (`interface ipv4 add route prefix=...`) —
+  тот же принцип longest-prefix-match, что и в Linux-бэкенде;
+- список добавленных маршрутов хранится в
+  `%ProgramData%\happ-ru-split\applied_routes.txt` и используется для `cleanup` /
+  `status`;
+- пути по умолчанию для списка и состояния — в `%ProgramData%\happ-ru-split\`.
+
+Что осталось доделать на Windows:
+
+- **WFP-разрешения не реализованы.** Xray TUN в Happ на Windows может включать
+  leak protection (`autoSystemWfpBlockLeak`), который блокирует трафик в обход TUN.
+  Если российские сайты остаются недоступны при включённом туннеле — добавьте
+  WFP permit-фильтры для RU-префиксов (ориентир — WFP-часть в
+  `amnezia-ru-split/windows`).
+- Синтаксис/локаль `netsh` и реальные имена адаптеров Happ нужно проверить на живой
+  системе (если `netsh` не примет скрипт, можно перейти на IP Helper API /
+  PowerShell `New-NetRoute`).
+- Пока нет службы Windows/установщика и планировщика обновления CIDR; запускать
+  `happ-ru-split.exe run --list ...` из консоли администратора (или обернуть в
+  службу позже).
+- `HappTUN()` на Windows пока не проверяет запущенный процесс ядра Happ.
+- Нужны тесты на Windows; существующие Go-тесты покрывают платформонезависимые
+  части (движок, CIDR).
+
+Кросс-сборка из Linux:
+
+```sh
+GOOS=windows GOARCH=amd64 go build -o bin/happ-ru-split.exe ./cmd/happ-ru-split
+```
 
 ## Требования
 
@@ -165,7 +208,7 @@ internal/daemon/            цикл событий, наблюдатели, с�
 internal/state/             состояние в /run/state.json
 internal/sys/               хелперы ОС (детект TUN Happ, физический шлюз)
 internal/backend/linux/     более конкретные маршруты proto 66 (Linux)
-internal/backend/windows/   WFP + маршруты (заглушка, следующий этап)
+internal/backend/windows/   маршруты через netsh (базовый код, не тестирован); WFP в планах
 packaging/systemd/          юниты и таймер
 data/ru_cidrs.txt           встроенный список RU IPv4
 tools/update-ru-cidrs.sh    обновление встроенного списка
@@ -176,7 +219,7 @@ tools/update-ru-cidrs.sh    обновление встроенного спис
 ```sh
 go vet ./... && go test ./...
 go build -o bin/happ-ru-split ./cmd/happ-ru-split          # Linux
-GOOS=windows go build ./cmd/happ-ru-split                  # Windows (CLI; бэкенд-заглушка)
+GOOS=windows GOARCH=amd64 go build -o bin/happ-ru-split.exe ./cmd/happ-ru-split  # Windows
 ```
 
 ## Лицензия

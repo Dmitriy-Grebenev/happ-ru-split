@@ -11,5 +11,7 @@
 - CLI: `run`, `status [--json]`, `cleanup`, `update-cidrs`.
 - `install.sh` + systemd units (`happ-ru-split.service`,
   `happ-ru-split-update.{service,timer}`), weekly CIDR list refresh.
-- Cross-platform skeleton with a Windows backend stub
-  (`internal/backend/windows`) that builds with `GOOS=windows`.
+- Cross-platform skeleton with a Windows base implementation
+  (`internal/backend/windows`): batch `netsh` routes + adapter/uplink
+  detection. Written and cross-compiled on Linux, NOT tested on Windows;
+  WFP permits and a Windows service are still TODO.

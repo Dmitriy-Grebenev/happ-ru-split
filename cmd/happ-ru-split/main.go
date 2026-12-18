@@ -29,11 +29,9 @@ import (
 // Set by -ldflags "-X main.version=...".
 var version = "dev"
 
-const (
-	defaultListPath  = "/usr/local/share/happ-ru-split/ru_cidrs.txt"
-	defaultStatePath = "/run/happ-ru-split/state.json"
-	cidrURL          = "https://raw.githubusercontent.com/ipverse/rir-ip/master/country/ru/ipv4-aggregated.txt"
-)
+const cidrURL = "https://raw.githubusercontent.com/ipverse/rir-ip/master/country/ru/ipv4-aggregated.txt"
+
+var defaultListPath, defaultStatePath = platformDefaultPaths()
 
 type commonFlags struct {
 	list  string

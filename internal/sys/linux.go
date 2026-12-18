@@ -1,3 +1,5 @@
+//go:build linux
+
 package sys
 
 import (
@@ -14,12 +16,6 @@ var (
 	LinuxProcNetRoute = "/proc/net/route"
 	LinuxSysClassNet  = "/sys/class/net"
 )
-
-// Uplink describes the physical default route.
-type Uplink struct {
-	Gateway netip.Addr
-	Device  string
-}
 
 // PhysicalUplink returns the lowest-metric IPv4 default route on a physical
 // device. /proc/net/route is used instead of running `ip`: it is a plain
@@ -88,6 +84,12 @@ func hexToNetip4(s string) (netip.Addr, bool) {
 		return netip.Addr{}, false
 	}
 	return netip.AddrFrom4([4]byte{byte(v), byte(v >> 8), byte(v >> 16), byte(v >> 24)}), true
+}
+
+// IsHappInterface reports whether name looks like a Happ TUN interface
+// (happ-xray, happ-tun, happ-wg, optionally with a suffix).
+func IsHappInterface(name string) bool {
+	return strings.HasPrefix(name, "happ-xray") || strings.HasPrefix(name, "happ-tun") || strings.HasPrefix(name, "happ-wg")
 }
 
 // HappTUN returns the active Happ TUN interface name, or "".

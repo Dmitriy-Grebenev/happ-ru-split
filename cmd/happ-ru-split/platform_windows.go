@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 
 	"example.com/happ-ru-split/internal/backend/windows"
 	"example.com/happ-ru-split/internal/daemon"
@@ -22,3 +24,12 @@ func platformCleanup(ctx context.Context) error { return windows.New().Cleanup(c
 func pidAlive(pid int) bool { return false }
 
 func isRoot() bool { return true }
+
+func platformDefaultPaths() (list, state string) {
+	dir := os.Getenv("ProgramData")
+	if dir == "" {
+		dir = `C:\ProgramData`
+	}
+	dir = filepath.Join(dir, "happ-ru-split")
+	return filepath.Join(dir, "ru_cidrs.txt"), filepath.Join(dir, "state.json")
+}

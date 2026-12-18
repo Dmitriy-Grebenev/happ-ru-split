@@ -44,12 +44,55 @@ of CIDRs to `directIp` is no longer needed.
 | Platform | Status |
 | --- | --- |
 | Linux (iproute2, proto 66 routes) | ✅ working |
-| Windows (WFP + routes) | 🚧 stub, see `internal/backend/windows` |
+| Windows (routes; WFP not done yet) | ⚠️ base code, **never tested on Windows** (written on Linux) |
 | macOS / Android | not planned yet |
 
 The engine, CIDR list handling, CLI and daemon are cross-platform Go; the
 Linux kernel backend lives in `internal/backend/linux`, the Windows backend will
 plug into the same interfaces.
+
+## Windows (experimental, untested)
+
+> **Warning:** the Windows implementation was written on Linux, cross-compiled
+> with `GOOS=windows` and **has never been run on a real Windows machine**.
+> There was no way to test it in a Windows container on Linux either (Windows
+> containers need a Windows kernel). Consider it a starting point to finish and
+> debug on Windows.
+
+What is already in `internal/backend/windows` / `internal/sys/windows.go`:
+
+- detection of Happ's TUN adapter by name (`happ-*` / contains `happ` + `tun`,
+  `xray`, `wg`; override with `HAPP_RU_SPLIT_IFACE=<adapter name>`);
+- physical default route from `route.exe print -4`;
+- batch of more-specific routes for RU prefixes via the physical gateway,
+  generated as a `netsh -f` script (`interface ipv4 add route prefix=...`),
+  the same longest-prefix-match idea as the Linux backend;
+- the applied list is stored in `%ProgramData%\happ-ru-split\applied_routes.txt`
+  and used by `cleanup` / `status`;
+- default list/state paths under `%ProgramData%\happ-ru-split\`.
+
+Known gaps to finish on Windows:
+
+- **WFP permits are not implemented.** Happ's Xray TUN on Windows may enable
+  leak protection (`autoSystemWfpBlockLeak`), which can block traffic bypassing
+  the TUN. If RU sites stay unreachable while the tunnel is on, add WFP permit
+  filters for the RU prefixes — see the WFP part of `amnezia-ru-split/windows`
+  as a reference.
+- `netsh` command syntax/locale and real Happ adapter names must be verified on
+  a real system (if `netsh` rejects the script, switching to IP Helper API /
+  PowerShell `New-NetRoute` is straightforward).
+- No Windows service/installer or CIDR update scheduler yet; run
+  `happ-ru-split.exe run --list ...` from an elevated prompt, or wrap it into a
+  service later.
+- `HappTUN()` does not check for a running Happ core process on Windows yet.
+- Add tests on Windows; the existing Go unit tests cover the platform-neutral
+  engine/CIDR parts.
+
+Build on Linux for Windows:
+
+```sh
+GOOS=windows GOARCH=amd64 go build -o bin/happ-ru-split.exe ./cmd/happ-ru-split
+```
 
 ## Requirements
 
@@ -165,7 +208,7 @@ internal/daemon/            event loop, observers, signals
 internal/state/             /run state.json
 internal/sys/               OS helpers (Happ TUN detection, uplink)
 internal/backend/linux/     more-specific routes proto 66 (Linux)
-internal/backend/windows/   WFP + routes (stub, next milestone)
+internal/backend/windows/   routes via netsh (untested base); WFP planned
 packaging/systemd/          units and timer
 data/ru_cidrs.txt           bundled RU IPv4 list
 tools/update-ru-cidrs.sh    refresh the bundled list
@@ -176,7 +219,7 @@ tools/update-ru-cidrs.sh    refresh the bundled list
 ```sh
 go vet ./... && go test ./...
 go build -o bin/happ-ru-split ./cmd/happ-ru-split          # Linux
-GOOS=windows go build ./cmd/happ-ru-split                  # Windows (CLI; backend stub)
+GOOS=windows GOARCH=amd64 go build -o bin/happ-ru-split.exe ./cmd/happ-ru-split  # Windows
 ```
 
 ## License
