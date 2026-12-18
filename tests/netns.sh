@@ -27,8 +27,10 @@ NS="hrs-test-$$"
 WORK="$(mktemp -d)"
 DAEMON_PID=""
 cleanup() {
-    [ -n "$DAEMON_PID" ] && kill "$DAEMON_PID" 2>/dev/null || true
-    wait "$DAEMON_PID" 2>/dev/null || true
+    if [ -n "$DAEMON_PID" ]; then
+        kill "$DAEMON_PID" 2>/dev/null || true
+        wait "$DAEMON_PID" 2>/dev/null || true
+    fi
     ip netns del "$NS" 2>/dev/null || true
     rm -rf "$WORK"
 }
