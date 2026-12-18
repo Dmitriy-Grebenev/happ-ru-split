@@ -10,7 +10,6 @@ import (
 	"gioui.org/app"
 	"gioui.org/gpu/headless"
 	"gioui.org/op"
-	"gioui.org/op/paint"
 	"gioui.org/unit"
 
 	"example.com/happ-ru-split/internal/control"
@@ -28,7 +27,6 @@ func TestSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bg := makeBackground(640, 960)
 	lang := os.Getenv("SNAPSHOT_LANG")
 	if lang == "" {
 		lang = "ru"
@@ -37,9 +35,6 @@ func TestSnapshot(t *testing.T) {
 		version: "0.3.0",
 		shaper:  shaper,
 		lang:    lang,
-		bgOp:    paint.NewImageOp(bg),
-		bgW:     bg.Bounds().Dx(),
-		bgH:     bg.Bounds().Dy(),
 		status: control.Status{
 			Enabled:       os.Getenv("SNAPSHOT_STATE") != "off",
 			ServiceActive: true,
@@ -47,6 +42,8 @@ func TestSnapshot(t *testing.T) {
 			HappTUN:       "happ-xray",
 			Gateway:       "192.168.2.1",
 			Device:        "wlp2s0",
+			Gateway6:      "fe80::1a2b:3cff:fe4d:5e6f",
+			Device6:       "wlp2s0",
 			Prefixes:      8706,
 			Prefixes6:     1240,
 			ListUpdated:   "18.12.2026",

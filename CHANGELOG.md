@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1
+
+- Redesigned the GUI into a flat editorial monochrome layout: matte black
+  canvas, pure white typography, hairline dividers, generous whitespace, no
+  gradients, cards, icons or glowing effects. Minimal black/white switch and
+  text-only update action.
+
 ## 0.3.0
 
 - Monochrome GUI in Happ's style: dark graphite background, white/silver glass
