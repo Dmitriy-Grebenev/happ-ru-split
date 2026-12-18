@@ -1,0 +1,24 @@
+[Unit]
+Description=Keep Russian IPv4 subnets outside the Happ TUN tunnel
+Documentation=https://github.com/Dmitriy-Grebenev/happ-ru-split
+After=network.target
+# Soft dependency: start Happ's daemon first when it exists, but never fail
+# if Happ is not installed or not active yet. The split daemon picks up the
+# TUN whenever it appears.
+Wants=happd.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/happ-ru-split run --list /usr/local/share/happ-ru-split/ru_cidrs.txt
+# Root is required: nftables and policy routing are configured by the daemon.
+User=root
+# /run/happ-ru-split for state.json (default state path).
+RuntimeDirectory=happ-ru-split
+RuntimeDirectoryMode=0755
+# On stop, SIGTERM makes the daemon remove its rules. On SIGKILL/crash the
+# rules stay until the next start, which reconciles them.
+Restart=on-failure
+RestartSec=3s
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,9 @@
+[Unit]
+Description=Refresh the Russian IPv4 CIDR list for happ-ru-split
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/happ-ru-split update-cidrs --list /usr/local/share/happ-ru-split/ru_cidrs.txt
+# A running daemon notices the new file and re-applies the set automatically.
