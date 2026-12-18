@@ -9,8 +9,16 @@ permissions:
   contents: write
 
 jobs:
-  release:
-    runs-on: ubuntu-24.04
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,8 +45,34 @@ jobs:
       - name: Test
         run: make test
 
-      - name: Build packages
-        run: ./tools/build-packages.sh "${GITHUB_REF_NAME#v}" amd64
+      - name: Build packages (${{ matrix.arch }})
+        run: ./tools/build-packages.sh "${GITHUB_REF_NAME#v}" "${{ matrix.arch }}"
+
+      - name: Upload packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download packages
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: dist-*
+          merge-multiple: true
+
+      - name: Collect artifacts and checksums
+        run: |
+          mkdir -p dist
+          cp artifacts/* dist/
+          rm -f dist/SHA256SUMS
+          (cd dist && sha256sum ./* > SHA256SUMS)
+          ls -lh dist
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2

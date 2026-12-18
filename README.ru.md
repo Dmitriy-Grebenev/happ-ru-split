@@ -132,11 +132,13 @@ sudo ./install.sh
 
 Каждый тег публикует:
 
-- `happ-ru-split_<ver>_amd64.deb` (Debian/Ubuntu)
-- `happ-ru-split-<ver>-1.x86_64.rpm` (Fedora/RHEL/openSUSE)
-- `happ-ru-split-<ver>-1-x86_64.pkg.tar.zst` (Arch/Manjaro)
-- `happ-ru-split-linux-amd64.tar.gz` (архив для однострочного установщика)
+- `happ-ru-split_<ver>_amd64.deb`, `happ-ru-split_<ver>_arm64.deb` (Debian/Ubuntu)
+- `happ-ru-split-<ver>-1.x86_64.rpm`, `happ-ru-split-<ver>-1.aarch64.rpm` (Fedora/RHEL/openSUSE)
+- `happ-ru-split-<ver>-1-x86_64.pkg.tar.zst`, `happ-ru-split-<ver>-1-aarch64.pkg.tar.zst` (Arch/Manjaro)
+- `happ-ru-split-linux-amd64.tar.gz`, `happ-ru-split-linux-arm64.tar.gz` (архивы для однострочного установщика; архитектура определяется автоматически)
 - `SHA256SUMS`
+
+Сборка `amd64` и `arm64` идёт нативно на соответствующих GitHub-раннерах.
 
 `install.sh` устанавливает:
 

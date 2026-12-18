@@ -137,11 +137,13 @@ sudo ./install.sh
 
 Every tagged release publishes:
 
-- `happ-ru-split_<ver>_amd64.deb` (Debian/Ubuntu)
-- `happ-ru-split-<ver>-1.x86_64.rpm` (Fedora/RHEL/openSUSE)
-- `happ-ru-split-<ver>-1-x86_64.pkg.tar.zst` (Arch/Manjaro)
-- `happ-ru-split-linux-amd64.tar.gz` (portable archive used by the one-line installer)
+- `happ-ru-split_<ver>_amd64.deb`, `happ-ru-split_<ver>_arm64.deb` (Debian/Ubuntu)
+- `happ-ru-split-<ver>-1.x86_64.rpm`, `happ-ru-split-<ver>-1.aarch64.rpm` (Fedora/RHEL/openSUSE)
+- `happ-ru-split-<ver>-1-x86_64.pkg.tar.zst`, `happ-ru-split-<ver>-1-aarch64.pkg.tar.zst` (Arch/Manjaro)
+- `happ-ru-split-linux-amd64.tar.gz`, `happ-ru-split-linux-arm64.tar.gz` (portable archives; the one-line installer picks the architecture automatically)
 - `SHA256SUMS`
+
+Both `amd64` and `arm64` binaries/packages are built natively on matching GitHub runners.
 
 `install.sh` installs:
 

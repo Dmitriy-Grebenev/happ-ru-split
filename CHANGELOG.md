@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.2
+
+- Release builds for Linux **arm64** (tarball, `.deb`, `.rpm`,
+  `.pkg.tar.zst`) on native GitHub arm64 runners, alongside amd64.
+- Installer always downloads the release when piped (even if the current
+  directory looks like a checkout); local builds strip the `v` prefix from the
+  version shown in the UI.
+
 ## 0.3.1
 
 - Redesigned the GUI into a flat editorial monochrome layout: matte black
