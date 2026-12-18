@@ -30,6 +30,6 @@ func pidAlive(pid int) bool {
 
 func isRoot() bool { return os.Geteuid() == 0 }
 
-func platformDefaultPaths() (list, state string) {
-	return "/usr/local/share/happ-ru-split/ru_cidrs.txt", "/run/happ-ru-split/state.json"
+func platformDefaultPaths() (list, list6, state string) {
+	return "/usr/share/happ-ru-split/ru_cidrs.txt", "/usr/share/happ-ru-split/ru_cidrs6.txt", "/run/happ-ru-split/state.json"
 }

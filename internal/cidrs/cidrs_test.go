@@ -73,3 +73,36 @@ func TestParseErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestParse6(t *testing.T) {
+	l, err := Parse6([]byte("2001:db8::/33\n2001:db8:8000::/33\n2a00:1450::/32\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Two /33 siblings merge into 2001:db8::/32.
+	want := []string{"2001:db8::/32", "2a00:1450::/32"}
+	got := l.Lines()
+	if len(got) != len(want) {
+		t.Fatalf("got %v want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got %v want %v", got, want)
+		}
+	}
+	if !l.Contains(netip.MustParseAddr("2001:db8:ffff::1")) {
+		t.Error("expected 2001:db8:ffff::1 in list")
+	}
+	if l.Contains(netip.MustParseAddr("2001:db9::1")) {
+		t.Error("unexpected match 2001:db9::1")
+	}
+	if l.Contains(netip.MustParseAddr("1.1.1.1")) {
+		t.Error("IPv4 must not match IPv6 list")
+	}
+	if _, err := Parse6([]byte("1.2.3.0/24\n")); err == nil {
+		t.Error("IPv4 in Parse6 must fail")
+	}
+	if _, err := Parse([]byte("2001:db8::/32\n")); err == nil {
+		t.Error("IPv6 in Parse must fail")
+	}
+}

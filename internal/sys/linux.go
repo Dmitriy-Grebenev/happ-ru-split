@@ -14,6 +14,7 @@ import (
 // Linux paths, overridable in tests.
 var (
 	LinuxProcNetRoute = "/proc/net/route"
+	LinuxProcNetIPv6  = "/proc/net/ipv6_route"
 	LinuxSysClassNet  = "/sys/class/net"
 )
 
@@ -25,7 +26,72 @@ func PhysicalUplink() (Uplink, error) {
 	if err != nil {
 		return Uplink{}, err
 	}
-	return parseProcRoute(data)
+	up, err := parseProcRoute(data)
+	if err != nil {
+		return up, err
+	}
+	// IPv6 is optional: many networks have no physical IPv6 default route.
+	if v6, err := os.ReadFile(LinuxProcNetIPv6); err == nil {
+		if gw6, dev6, ok := parseProcIPv6Route(v6); ok {
+			up.Gateway6, up.Device6 = gw6, dev6
+		}
+	}
+	return up, nil
+}
+
+// parseProcIPv6Route extracts the lowest-metric physical IPv6 default route
+// from /proc/net/ipv6_route:
+//
+//	dest(32 hex) plen(2) src(32) plen(2) gateway(32) metric(8) refcnt use flags(8) ifname
+func parseProcIPv6Route(data []byte) (netip.Addr, string, bool) {
+	var bestGW netip.Addr
+	var bestDev string
+	bestMetric := int(^uint(0) >> 1)
+	sc := bufio.NewScanner(strings.NewReader(string(data)))
+	for sc.Scan() {
+		f := strings.Fields(sc.Text())
+		if len(f) < 10 {
+			continue
+		}
+		if f[0] != "00000000000000000000000000000000" || !strings.EqualFold(f[1], "00") {
+			continue // not a default route
+		}
+		gw, ok := hexToNetip16(f[4])
+		if !ok || gw.IsUnspecified() {
+			continue // on-link default without a gateway: not handled
+		}
+		flags, err := strconv.ParseUint(f[8], 16, 32)
+		if err != nil || flags&0x1 == 0 {
+			continue // RTF_UP
+		}
+		dev := f[9]
+		if IsHappInterface(dev) || dev == "lo" || dev == "" {
+			continue
+		}
+		metric, err := strconv.ParseUint(f[5], 16, 32)
+		if err != nil {
+			continue
+		}
+		if int(metric) < bestMetric {
+			bestGW, bestDev, bestMetric = gw, dev, int(metric)
+		}
+	}
+	return bestGW, bestDev, bestDev != ""
+}
+
+func hexToNetip16(s string) (netip.Addr, bool) {
+	if len(s) != 32 {
+		return netip.Addr{}, false
+	}
+	var b [16]byte
+	for i := 0; i < 16; i++ {
+		v, err := strconv.ParseUint(s[i*2:i*2+2], 16, 8)
+		if err != nil {
+			return netip.Addr{}, false
+		}
+		b[i] = byte(v)
+	}
+	return netip.AddrFrom16(b), true
 }
 
 func parseProcRoute(data []byte) (Uplink, error) {
@@ -87,8 +153,12 @@ func hexToNetip4(s string) (netip.Addr, bool) {
 }
 
 // IsHappInterface reports whether name looks like a Happ TUN interface
-// (happ-xray, happ-tun, happ-wg, optionally with a suffix).
+// (happ-xray, happ-tun, happ-wg, optionally with a suffix). The name can be
+// overridden for unusual setups via HAPP_RU_SPLIT_IFACE.
 func IsHappInterface(name string) bool {
+	if override := strings.TrimSpace(os.Getenv("HAPP_RU_SPLIT_IFACE")); override != "" {
+		return name == override || strings.HasPrefix(name, override)
+	}
 	return strings.HasPrefix(name, "happ-xray") || strings.HasPrefix(name, "happ-tun") || strings.HasPrefix(name, "happ-wg")
 }
 
@@ -100,6 +170,17 @@ func IsHappInterface(name string) bool {
 // crashed core must not make us claim the split is active. The "up" check
 // excludes a correctly named interface that a test or another tool created.
 func HappTUN() string {
+	// Explicit overrides: HAPP_RU_SPLIT_FORCE_TUN wins (used by tests/doctor),
+	// then HAPP_RU_SPLIT_IFACE for a custom Happ adapter name.
+	if v := strings.TrimSpace(os.Getenv("HAPP_RU_SPLIT_FORCE_TUN")); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(os.Getenv("HAPP_RU_SPLIT_IFACE")); v != "" {
+		if InterfaceExists(v) {
+			return v
+		}
+		return ""
+	}
 	if len(HappProcessPIDs()) == 0 {
 		return ""
 	}

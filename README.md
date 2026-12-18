@@ -1,9 +1,8 @@
 # happ-ru-split
 
-**Russian IPv4 subnets bypass the [Happ](https://happ.info/) TUN tunnel — everything
+**Russian IPv4/IPv6 subnets bypass the [Happ](https://happ.info/) TUN tunnel — everything
 else goes through the tunnel.** No more routing Russian sites through a foreign
-proxy server, and without loading thousands of `ip route` entries into the kernel
-(and into Happ's Xray core).
+proxy server, without thousands of routes loaded into Happ's Xray core.
 
 [Русская версия](README.ru.md)
 
@@ -13,67 +12,72 @@ proxy server, and without loading thousands of `ip route` entries into the kerne
 
 ## How it works
 
-Happ's TUN mode (Xray) installs a default route through the `happ-xray` interface,
-so every packet leaves through the proxy. This daemon keeps that behaviour for
-everything **except** destinations inside Russian IPv4 ranges, by adding
-more-specific routes for Russian prefixes straight to the physical gateway:
+Happ's TUN mode (Xray) installs default routes through the `happ-xray` interface
+(`0.0.0.0/1` + `128.0.0.0/1`, and their IPv6 counterparts), so every packet leaves
+through the proxy. This daemon keeps that behaviour for everything **except**
+destinations inside Russian ranges, by adding more-specific routes straight to the
+physical gateway:
 
 ```
-ip route replace <ru-prefix> via <physical gateway> dev <physical iface> proto 66
+ip -4 route replace <ru-prefix> via <physical gateway> dev <physical iface> proto 66
+ip -6 route replace <ru-prefix> via <physical gateway6> dev <physical iface> proto 66
 ```
 
 1. The daemon waits for a Happ TUN interface (`happ-xray`, `happ-tun`, `happ-wg`)
    while a Happ core process is running. No TUN → no routes, the kernel stays untouched.
-2. When the TUN appears, it feeds all ~8.7k Russian prefixes to `ip -batch` in one
-   process (`proto 66`, applied in ~0.3 s). Every Russian prefix is more specific
-   than Happ's `0.0.0.0/1` + `128.0.0.0/1` routes, so the kernel picks the physical
-   route during the very first lookup — including the correct source address.
-   Everything else follows Happ's routes into the tunnel.
-3. When the TUN disappears (Happ disconnected / core stopped), the routes are
-   removed (`ip route flush proto 66`).
-4. Changes are picked up from cheap OS state (`/sys/class/net`, `/proc/net/route`,
-   the CIDR file mtime). There is no periodic route churn and no nftables needed.
+2. When the TUN appears, it feeds all Russian prefixes to `ip -batch` in one process
+   (`proto 66`, ~0.35 s for ~8.7k IPv4 prefixes). Every prefix is more specific than
+   Happ's `/1` routes, so the kernel picks the physical route during the very first
+   lookup — including the correct source address.
+3. IPv6 works the same way and is applied automatically **when a physical IPv6
+   default route exists** (2,160 RU IPv6 prefixes in the bundled list). On an
+   IPv4-only uplink only IPv4 is bypassed.
+4. When the TUN disappears (Happ disconnected / core stopped), the routes are removed
+   (`ip route flush proto 66` for both families).
+5. Changes are picked up from cheap OS state (`/sys/class/net`, `/proc/net/route`,
+   `/proc/net/ipv6_route`, list file mtimes). No periodic route churn.
 
 It is **event-driven**: a 1-second observer only re-applies when the TUN or the
-physical gateway really changed, plus a 30-second safety-net reconcile that
-verifies the routes are still there.
+physical gateway really changed, plus a 30-second safety-net reconcile that checks
+the routes are still there.
 
 The tool is a raw IP split (like AmneziaWG's `AllowedIPs`), not a domain split:
 `.ru` sites behind a foreign CDN go through the tunnel, foreign sites hosted in
-Russia go direct. Happy's own routing profiles still work, but adding thousands
-of CIDRs to `directIp` is no longer needed.
+Russia go direct. Happ's own routing profiles are not touched.
 
 ## GUI and simple toggle
 
 Open **Happ RU Split** from the application menu (or run `happ-ru-split gui`).
-The window shows live status (Happ tunnel, physical uplink, prefix count,
-daemon state) and has one big switch:
+The window is monochrome in Happ's style and shows live status (Happ tunnel,
+physical uplink, IPv4/IPv6 prefix counts, service state, list date) with one
+minimal switch:
 
-- **on** — the background daemon is enabled and running; Russian IPv4
+- **on** — the background daemon is enabled and running; Russian IPv4/IPv6
   destinations go directly while everything else follows the Happ tunnel.
 - **off** — the daemon is disabled and stopped, its routes are removed, and all
   traffic goes through Happ.
 
-The switch uses polkit (`pkexec`) for elevation, so a normal desktop user just
-confirms the system password prompt once; no terminal is needed. The state
-persists across reboots (systemd enable/disable). If Happ is not connected yet,
-the window shows “Ожидание Happ” and the split starts automatically as soon as
-the tunnel appears.
+Features:
 
-`sudo ./install.sh` adds the **Happ RU Split** menu entry, its gradient icon
-and the polkit policy, so there is nothing else to configure.
+- **polkit** (`pkexec`) elevation — a normal user just confirms the system password
+  prompt; no terminal needed. The choice persists across reboots.
+- **RU / EN** interface language (auto-detected from the locale, switchable in the
+  footer).
+- **Update list** button with the last update date (runs `update-cidrs` via polkit).
+- Desktop notifications when the split activates/deactivates (via `notify-send`).
+- If Happ is not connected yet, the window shows "Waiting for Happ" and the split
+  starts automatically as soon as the tunnel appears.
+
+`sudo ./install.sh` adds the menu entry, its icon and the polkit policy, so there is
+nothing else to configure.
 
 ## Status
 
 | Platform | Status |
 | --- | --- |
-| Linux (iproute2, proto 66 routes) | ✅ working |
-| Windows (routes; WFP not done yet) | ⚠️ base code, **never tested on Windows** (written on Linux) |
+| Linux (iproute2, IPv4 + IPv6) | ✅ working, netns integration test |
+| Windows (IPv4 routes; WFP not done yet) | ⚠️ base code, **never tested on Windows** (written on Linux) |
 | macOS / Android | not planned yet |
-
-The engine, CIDR list handling, CLI and daemon are cross-platform Go; the
-Linux kernel backend lives in `internal/backend/linux`, the Windows backend will
-plug into the same interfaces.
 
 ## Windows (experimental, untested)
 
@@ -88,68 +92,70 @@ What is already in `internal/backend/windows` / `internal/sys/windows.go`:
 - detection of Happ's TUN adapter by name (`happ-*` / contains `happ` + `tun`,
   `xray`, `wg`; override with `HAPP_RU_SPLIT_IFACE=<adapter name>`);
 - physical default route from `route.exe print -4`;
-- batch of more-specific routes for RU prefixes via the physical gateway,
-  generated as a `netsh -f` script (`interface ipv4 add route prefix=...`),
-  the same longest-prefix-match idea as the Linux backend;
+- batch of more-specific IPv4 routes for RU prefixes via the physical gateway,
+  generated as a `netsh -f` script (`interface ipv4 add route prefix=...`);
 - the applied list is stored in `%ProgramData%\happ-ru-split\applied_routes.txt`
-  and used by `cleanup` / `status`;
-- default list/state paths under `%ProgramData%\happ-ru-split\`.
+  and used by `cleanup` / `status`.
 
-Known gaps to finish on Windows:
-
-- **WFP permits are not implemented.** Happ's Xray TUN on Windows may enable
-  leak protection (`autoSystemWfpBlockLeak`), which can block traffic bypassing
-  the TUN. If RU sites stay unreachable while the tunnel is on, add WFP permit
-  filters for the RU prefixes — see the WFP part of `amnezia-ru-split/windows`
-  as a reference.
-- `netsh` command syntax/locale and real Happ adapter names must be verified on
-  a real system (if `netsh` rejects the script, switching to IP Helper API /
-  PowerShell `New-NetRoute` is straightforward).
-- No Windows service/installer or CIDR update scheduler yet; run
-  `happ-ru-split.exe run --list ...` from an elevated prompt, or wrap it into a
-  service later.
-- `HappTUN()` does not check for a running Happ core process on Windows yet.
-- Add tests on Windows; the existing Go unit tests cover the platform-neutral
-  engine/CIDR parts.
-
-Build on Linux for Windows:
-
-```sh
-GOOS=windows GOARCH=amd64 go build -o bin/happ-ru-split.exe ./cmd/happ-ru-split
-```
+Known gaps to finish on Windows: WFP permits for Happ's leak protection,
+`netsh` syntax verification on real Windows, a Windows service/installer,
+IPv6 routes, process check for Happ core, and tests. See `packaging/` only for
+Linux at the moment.
 
 ## Requirements
 
 - Linux with **systemd** and `ip` from iproute2 (no nftables needed);
+- [Happ](https://github.com/Happ-proxy/happ-desktop) desktop version, **TUN mode**
+  connected;
+- root for the systemd unit (hardened: only `CAP_NET_ADMIN`, read-only system,
+  private tmp/devices, restrictive address families);
 - for the GUI: a desktop session (X11 or Wayland) with the usual EGL/Wayland/X11
-  libraries; building from source also needs the development headers listed
-  under [Building](#building);
-- [Happ](https://github.com/Happ-proxy/happ-desktop) desktop version, **TUN
-  mode** connected (Happ's default; Proxy mode is left alone);
-- root (the systemd unit runs as root).
+  libraries; optional `libnotify` for notifications;
+- for building from source: Go 1.24+ and the dev packages listed under [Building](#building).
 
 ## Install
+
+### One-line installer (downloads the latest release)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Dmitriy-Grebenev/happ-ru-split/main/install.sh | sudo bash
+```
+
+This downloads the `happ-ru-split-linux-<arch>.tar.gz` release asset and installs
+everything — no Go compiler required.
+
+### From a git clone (builds from source if needed)
 
 ```sh
 git clone https://github.com/Dmitriy-Grebenev/happ-ru-split.git
 cd happ-ru-split
-make build          # or: go build -o bin/happ-ru-split ./cmd/happ-ru-split
+make build
 sudo ./install.sh
 ```
 
+### Packages (GitHub Releases)
+
+Every tagged release publishes:
+
+- `happ-ru-split_<ver>_amd64.deb` (Debian/Ubuntu)
+- `happ-ru-split-<ver>-1.x86_64.rpm` (Fedora/RHEL/openSUSE)
+- `happ-ru-split-<ver>-1-x86_64.pkg.tar.zst` (Arch/Manjaro)
+- `happ-ru-split-linux-amd64.tar.gz` (portable archive used by the one-line installer)
+- `SHA256SUMS`
+
 `install.sh` installs:
 
-- `/usr/local/bin/happ-ru-split` (CLI, daemon and GUI in one binary)
-- `/usr/local/share/happ-ru-split/ru_cidrs.txt`
-- `/etc/systemd/system/happ-ru-split.service` (starts at boot, enabled)
+- `/usr/bin/happ-ru-split` (CLI, daemon and GUI in one binary)
+- `/usr/share/happ-ru-split/ru_cidrs.txt` and `ru_cidrs6.txt`
+- `/etc/systemd/system/happ-ru-split.service` (enabled, hardened)
 - `/etc/systemd/system/happ-ru-split-update.{service,timer}` (weekly list refresh)
-- `/usr/share/applications/happ-ru-split.desktop` + icon (menu entry **Happ RU Split**)
-- `/usr/share/polkit-1/actions/ru.happ.happ-ru-split.policy` (nice password prompt for the switch)
+- `/etc/happ-ru-split.conf` (optional config, created if missing)
+- `/usr/share/applications/happ-ru-split.desktop` + icon (**Happ RU Split** in the menu)
+- `/usr/share/polkit-1/actions/ru.happ.happ-ru-split.policy`
 
-Then launch **Happ RU Split** from the app menu (or `happ-ru-split gui`) and
-flip the big switch. Open Happ and connect as usual. Within a second of the tunnel coming up,
-`happ-ru-split status` shows the split active. **No button to press in Happ**:
-its routing profile and subscription are not touched.
+Then launch **Happ RU Split** from the app menu (or `happ-ru-split gui`), flip the
+switch and connect in Happ as usual. An older `/usr/local` installation is migrated
+automatically.
 
 ### Verify
 
@@ -161,38 +167,52 @@ happ-ru-split status
 # Uplink         : via 192.168.2.1 dev wlp2s0
 # RU prefixes    : 8706
 
+sudo happ-ru-split doctor   # full diagnostics
+
 ip route get 5.255.255.242      # ya.ru -> via <physical gateway> dev <phys>, not happ-xray
 ip route get 1.1.1.1            #       -> dev happ-xray (through the tunnel)
-ip route show proto 66 | wc -l  # 8706
+ip -6 route get 2a00:1450::1    # IPv6 RU -> via <physical IPv6 gateway> (if IPv6 uplink exists)
+ip route show proto 66 | wc -l  # 8706 (+ IPv6 routes when available)
 ```
 
 `happ-ru-split status --json` is available for scripts; it exits `0` when the
-rules are active and `3` otherwise.
+routes are active and `3` otherwise.
 
 ## Commands
 
 ```
-happ-ru-split run [--list PATH] [--state PATH] [--debug] [--poll 30s]
+happ-ru-split run [--list PATH] [--list6 PATH] [--state PATH] [--debug] [--poll 30s]
 happ-ru-split status [--json]
 happ-ru-split cleanup                     # remove all proto-66 routes
-happ-ru-split update-cidrs [--list PATH]  # refresh list from ipverse/rir-ip
+happ-ru-split update-cidrs [--list PATH] [--list6 PATH]  # refresh from ipverse/rir-ip
 happ-ru-split gui                         # open the graphical window
 happ-ru-split set-enabled on|off          # enable/disable the daemon (root)
+happ-ru-split doctor                      # inspect Happ, TUN, uplink, lists, service
 happ-ru-split version
 ```
 
-`sudo systemctl restart happ-ru-split` after `update-cidrs` is not needed: the
-daemon notices the changed list and re-applies the routes.
+## Configuration
+
+The systemd unit reads `/etc/happ-ru-split.conf` (optional `KEY=VALUE` lines):
+
+```
+# HAPP_RU_SPLIT_IFACE=happ-xray      # custom Happ TUN interface name/prefix
+# HAPP_RU_SPLIT_LIST=/usr/share/happ-ru-split/ru_cidrs.txt
+# HAPP_RU_SPLIT_LIST6=/usr/share/happ-ru-split/ru_cidrs6.txt
+# HAPP_RU_SPLIT_DEBUG=1             # verbose logging
+```
+
+The same environment variables are honored by the CLI and GUI.
 
 ## Update the subnet list
 
 ```sh
-sudo happ-ru-split update-cidrs            # installed binary
-# or:
-make update-cidrs && sudo ./install.sh     # refresh data/ru_cidrs.txt in the repo
+sudo happ-ru-split update-cidrs           # installed binary, updates IPv4 + IPv6
+make update-cidrs                         # refresh data/ru_cidrs{,6}.txt in the repo
 ```
 
-The weekly `happ-ru-split-update.timer` does the same automatically.
+The GUI button and the weekly `happ-ru-split-update.timer` do the same
+automatically. The daemon notices the changed files and reloads the routes.
 
 ## Uninstall
 
@@ -200,15 +220,16 @@ The weekly `happ-ru-split-update.timer` does the same automatically.
 sudo ./install.sh --uninstall
 ```
 
-The daemon removes its routes on stop (`SIGTERM`). After an unclean kill or a
-reboot, `happ-ru-split run` reconciles the state on the next start, and
-`happ-ru-split cleanup` removes everything manually.
+or remove the package with your package manager. The daemon removes its routes on
+stop (`SIGTERM`); after an unclean kill or reboot, the next start reconciles them.
 
 ## Files
 
 ```
-/usr/local/bin/happ-ru-split
-/usr/local/share/happ-ru-split/ru_cidrs.txt
+/usr/bin/happ-ru-split
+/usr/share/happ-ru-split/ru_cidrs.txt
+/usr/share/happ-ru-split/ru_cidrs6.txt
+/etc/happ-ru-split.conf
 /etc/systemd/system/happ-ru-split.service
 /etc/systemd/system/happ-ru-split-update.service
 /etc/systemd/system/happ-ru-split-update.timer
@@ -217,42 +238,46 @@ reboot, `happ-ru-split run` reconciles the state on the next start, and
 
 ## Limitations
 
-- **IPv4 only** for now (the list is IPv4).
-- Happ **TUN mode** only; in Proxy mode only proxy-aware apps use Happ and there
-  is nothing to split at the kernel level.
+- **IPv6** bypass is applied only when a physical IPv6 default route with a gateway
+  exists; on-link IPv6 default routes without a gateway are not handled yet. On
+  Windows IPv6 is not implemented yet.
+- Happ **TUN mode** only; in Proxy mode only proxy-aware apps use Happ and there is
+  nothing to split at the kernel level.
 - A future Happ version that renames its TUN interface (anything other than
   `happ-xray*`, `happ-tun*`, `happ-wg*`), its core process, or its install path
-  (currently `/opt/happ/…`) needs a small update in `internal/sys/sys.go`. The
-  daemon does not touch Happ's files.
-- Routes live in the main table with protocol `66`; a network manager that
-  flushes all routes on reconnect also drops them, and the engine re-applies
-  them on its next observer tick (or 30-second safety net).
-- Applying the split adds ~8.7k routes in one `ip -batch` call (about 0.3 s
-  once per Happ connect), not per packet: kernel lookup stays O(prefix bits).
+  (currently `/opt/happ/…`) needs a small update — or set `HAPP_RU_SPLIT_IFACE`.
+- Routes live in the main table with protocol `66`; if a network manager flushes all
+  routes on reconnect, the engine re-applies them on the next observer tick.
+- Applying adds ~8.7k IPv4 routes (and ~2.1k IPv6 routes) in one `ip -batch` call,
+  once per Happ connect; kernel lookup stays O(prefix bits).
 
 ## Repository layout
 
 ```
-cmd/happ-ru-split/          CLI: run, status, cleanup, update-cidrs
-internal/cidrs/             CIDR parsing, validation, merging
+cmd/happ-ru-split/          CLI: run, status, cleanup, update-cidrs, gui, doctor
+internal/cidrs/             CIDR parsing, validation, merging (IPv4 + IPv6)
+internal/control/           status, enable/disable, list update, doctor
+internal/gui/               Gio GUI: monochrome theme, RU/EN, snapshot test
 internal/engine/            state machine: when to apply/cleanup
 internal/daemon/            event loop, observers, signals
 internal/state/             /run state.json
-internal/sys/               OS helpers (Happ TUN detection, uplink)
-internal/backend/linux/     more-specific routes proto 66 (Linux)
-internal/control/           status + enable/disable (systemctl/pkexec)
-internal/gui/               Gio GUI: theme, background, window, snapshot test
-internal/backend/windows/   routes via netsh (untested base); WFP planned
-packaging/systemd/          units and timer
+internal/sys/               OS helpers (Happ TUN detection, uplinks)
+internal/backend/linux/     more-specific routes proto 66 (IPv4 + IPv6)
+internal/backend/windows/   IPv4 routes via netsh (untested base); WFP planned
+packaging/systemd/          hardened units and timer
+packaging/                  desktop file, icon, polkit policy, nfpm, scripts
 data/ru_cidrs.txt           bundled RU IPv4 list
-tools/update-ru-cidrs.sh    refresh the bundled list
+data/ru_cidrs6.txt          bundled RU IPv6 list
+tools/update-ru-cidrs.sh    refresh both bundled lists
+tools/build-packages.sh     build tarball, .deb, .rpm, .pkg.tar.zst
+tests/netns.sh              network-namespace integration test
 ```
 
-## Building
+## Building and testing
 
-The GUI is built with [Gio](https://gioui.org) (pure Go; cgo is only used for
-the X11/Wayland/EGL bindings). `novulkan` disables the optional Vulkan backend
-so the Vulkan headers are not needed.
+The GUI is built with [Gio](https://gioui.org) (pure Go; cgo is only used for the
+X11/Wayland/EGL bindings). `novulkan` disables the optional Vulkan backend so the
+Vulkan headers are not needed.
 
 Build dependencies on Debian/Ubuntu:
 
@@ -263,19 +288,31 @@ sudo apt install gcc pkg-config libegl1-mesa-dev libwayland-dev \
 ```
 
 On Arch/Manjaro the equivalent packages are `base-devel pkgconf libegl wayland
-libxkbcommon libx11 libxcursor libxfixes` (usually already present on a desktop).
+libxkbcommon libx11 libxcursor libxfixes`.
 
 ```sh
 make build                 # Linux binary with GUI -> bin/happ-ru-split
 make test                  # go test -tags novulkan ./...
-GOOS=windows GOARCH=amd64 go build -tags novulkan -o bin/happ-ru-split.exe ./cmd/happ-ru-split  # Windows
+golangci-lint run --build-tags novulkan ./...
+shellcheck install.sh tools/*.sh tests/*.sh packaging/scripts/*.sh
+sudo ./tests/netns.sh bin/happ-ru-split   # isolated IPv4/IPv6 routing test
+
+# packages (needs nfpm and zstd):
+tools/build-packages.sh 0.3.0 amd64
+
+GOOS=windows GOARCH=amd64 go build -tags novulkan -o bin/happ-ru-split.exe ./cmd/happ-ru-split
 ```
 
-Render a visual snapshot of the window offscreen (useful on headless CI/dev):
+Render a visual snapshot of the window offscreen:
 
 ```sh
-SNAPSHOT=docs/screenshot.png go test -tags novulkan ./internal/gui -run TestSnapshot
+SNAPSHOT="$PWD/docs/screenshot.png" go test -tags novulkan ./internal/gui -run TestSnapshot
 ```
+
+## Third-party
+
+- UI font: **Manrope** by Mikhail Sharanda, licensed under the SIL Open Font
+  License 1.1 — see [`internal/gui/fonts/OFL.txt`](internal/gui/fonts/OFL.txt).
 
 ## License
 

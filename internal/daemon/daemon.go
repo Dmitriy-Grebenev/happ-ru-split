@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -17,7 +18,8 @@ import (
 
 // Options configures Run.
 type Options struct {
-	ListPath  string // RU CIDR file
+	ListPath  string // RU IPv4 CIDR file
+	ListPath6 string // RU IPv6 CIDR file (optional)
 	StatePath string // state.json
 	Log       *slog.Logger
 	Backend   engine.Backend
@@ -33,8 +35,10 @@ type Options struct {
 type world struct {
 	opts Options
 
-	list *cidrs.List
-	hash string
+	list  *cidrs.List
+	hash  string
+	list6 *cidrs.List
+	hash6 string
 }
 
 func (w *world) HappTUN() string {
@@ -62,8 +66,27 @@ func (w *world) List() *cidrs.List {
 
 func (w *world) ListHash() string { return w.hash }
 
-// InvalidateList forces the next List call to re-read the file.
-func (w *world) InvalidateList() { w.list = nil }
+// List6 loads the IPv6 list if configured; a missing file is not an error.
+func (w *world) List6() *cidrs.List {
+	if w.opts.ListPath6 == "" {
+		return nil
+	}
+	if w.list6 == nil {
+		l, err := cidrs.Load6(w.opts.ListPath6)
+		if err != nil {
+			return nil
+		}
+		data, _ := os.ReadFile(w.opts.ListPath6)
+		w.list6 = l
+		w.hash6 = sys.Hash(data)
+	}
+	return w.list6
+}
+
+func (w *world) ListHash6() string { return w.hash6 }
+
+// InvalidateList forces the next List/List6 call to re-read the files.
+func (w *world) InvalidateList() { w.list = nil; w.list6 = nil }
 
 // Run starts the daemon and blocks until ctx is cancelled or a termination
 // signal arrives. On exit the split rules are removed.
@@ -107,7 +130,7 @@ func Run(ctx context.Context, opts Options) error {
 	// so steady-state cost is reading /proc/net/route + listing /sys/class/net
 	// once per second, with no kernel configuration churn.
 	go observeNetwork(ctx, w, opts.Log, notify)
-	go observeFile(ctx, opts.ListPath, opts.Log, func() {
+	go observeFiles(ctx, []string{opts.ListPath, opts.ListPath6}, opts.Log, func() {
 		w.InvalidateList()
 		notify()
 	})
@@ -167,8 +190,15 @@ func observeNetwork(ctx context.Context, w *world, log *slog.Logger, notify func
 	}
 }
 
-func observeFile(ctx context.Context, path string, log *slog.Logger, onChange func()) {
-	last := fileModTime(path)
+func observeFiles(ctx context.Context, paths []string, log *slog.Logger, onChange func()) {
+	stamp := func() string {
+		parts := make([]string, len(paths))
+		for i, p := range paths {
+			parts[i] = p + "=" + fileModTime(p)
+		}
+		return strings.Join(parts, "|")
+	}
+	last := stamp()
 	t := time.NewTicker(5 * time.Second)
 	defer t.Stop()
 	for {
@@ -177,9 +207,9 @@ func observeFile(ctx context.Context, path string, log *slog.Logger, onChange fu
 			return
 		case <-t.C:
 		}
-		if m := fileModTime(path); m != last {
-			last = m
-			log.Info("CIDR list changed", "path", path)
+		if cur := stamp(); cur != last {
+			last = cur
+			log.Info("CIDR list changed")
 			onChange()
 		}
 	}

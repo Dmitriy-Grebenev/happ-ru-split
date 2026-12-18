@@ -22,7 +22,7 @@ import (
 
 // Backend is the platform-specific part.
 type Backend interface {
-	Apply(ctx context.Context, list *cidrs.List, up sys.Uplink) error
+	Apply(ctx context.Context, list4, list6 *cidrs.List, up sys.Uplink) error
 	Cleanup(ctx context.Context) error
 	// Status reports whether the backend's rules are currently present.
 	Status(ctx context.Context) bool
@@ -34,10 +34,14 @@ type World interface {
 	HappTUN() string
 	// Uplink returns the physical default route.
 	Uplink() (sys.Uplink, error)
-	// List returns the current RU prefix list (nil if unavailable).
+	// List returns the current RU IPv4 prefix list (nil if unavailable).
 	List() *cidrs.List
-	// ListHash identifies the list for change detection.
+	// ListHash identifies the IPv4 list for change detection.
 	ListHash() string
+	// List6 returns the current RU IPv6 prefix list (may be nil).
+	List6() *cidrs.List
+	// ListHash6 identifies the IPv6 list for change detection.
+	ListHash6() string
 }
 
 // Config wires the engine to a backend and an observable world.
@@ -100,8 +104,9 @@ func (e *Engine) Reconcile(ctx context.Context) {
 		return
 	}
 
-	list := e.cfg.World.List()
-	if list == nil {
+	list4 := e.cfg.World.List()
+	list6 := e.cfg.World.List6()
+	if list4 == nil && list6 == nil {
 		log.Debug("Happ TUN is up but CIDR list is unavailable")
 		return
 	}
@@ -113,28 +118,39 @@ func (e *Engine) Reconcile(ctx context.Context) {
 	}
 
 	want := state.Snapshot{
-		Active:   true,
-		TUN:      tun,
-		Gateway:  up.Gateway.String(),
-		Device:   up.Device,
-		Prefixes: len(list.Prefixes),
-		ListHash: e.cfg.World.ListHash(),
+		Active:  true,
+		TUN:     tun,
+		Gateway: up.Gateway.String(),
+		Device:  up.Device,
+	}
+	if list4 != nil {
+		want.Prefixes = len(list4.Prefixes)
+		want.ListHash = e.cfg.World.ListHash()
+	}
+	// IPv6 bypass is applied only when a physical IPv6 default route exists.
+	if list6 != nil && len(list6.Prefixes) > 0 && up.Gateway6.IsValid() && up.Device6 != "" {
+		want.Prefixes6 = len(list6.Prefixes)
+		want.ListHash6 = e.cfg.World.ListHash6()
+		want.Gateway6 = up.Gateway6.String()
+		want.Device6 = up.Device6
 	}
 	if e.applied.Active && e.applied.TUN == want.TUN && e.applied.Gateway == want.Gateway &&
-		e.applied.Device == want.Device && e.applied.ListHash == want.ListHash &&
-		e.applied.Prefixes == want.Prefixes {
+		e.applied.Device == want.Device && e.applied.Gateway6 == want.Gateway6 &&
+		e.applied.Device6 == want.Device6 && e.applied.ListHash == want.ListHash &&
+		e.applied.ListHash6 == want.ListHash6 && e.applied.Prefixes == want.Prefixes &&
+		e.applied.Prefixes6 == want.Prefixes6 {
 		// Same desired state. Verify the kernel still has it (someone may
-		// have flushed nftables or ip rules by hand).
+		// have flushed routes by hand).
 		if e.cfg.Backend.Status(ctx) {
 			return
 		}
-		log.Warn("rules missing in kernel, re-applying")
+		log.Warn("routes missing in kernel, re-applying")
 	}
 	if time.Now().Before(e.retryAfter) {
 		return
 	}
 
-	if err := e.cfg.Backend.Apply(ctx, list, up); err != nil {
+	if err := e.cfg.Backend.Apply(ctx, list4, list6, up); err != nil {
 		log.Error("apply failed", "err", err)
 		e.retryAfter = time.Now().Add(5 * time.Second)
 		// Keep the previous applied state but record the error.
@@ -144,7 +160,8 @@ func (e *Engine) Reconcile(ctx context.Context) {
 	}
 	e.retryAfter = time.Time{}
 	e.save(&want)
-	log.Info("split rules applied", "tun", want.TUN, "gateway", want.Gateway, "device", want.Device, "prefixes", want.Prefixes)
+	log.Info("split rules applied", "tun", want.TUN, "gateway", want.Gateway, "device", want.Device,
+		"prefixes", want.Prefixes, "prefixes6", want.Prefixes6)
 }
 
 func (e *Engine) save(s *state.Snapshot) {

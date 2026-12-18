@@ -12,8 +12,10 @@ import (
 
 // Uplink describes the physical default route used to bypass Happ's TUN.
 type Uplink struct {
-	Gateway netip.Addr
-	Device  string
+	Gateway  netip.Addr // physical IPv4 default gateway
+	Device   string     // physical IPv4 interface
+	Gateway6 netip.Addr // physical IPv6 default gateway (optional)
+	Device6  string     // physical IPv6 interface (optional)
 }
 
 // HappProcs are the process names that run Happ's TUN mode. Xray is the

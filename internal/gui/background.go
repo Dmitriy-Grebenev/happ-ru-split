@@ -18,16 +18,16 @@ func makeBackground(w, h int) *image.RGBA {
 		amp    float32
 	}
 	orbs := []orb{
-		{cx: 0.82, cy: 0.10, rx: 0.62, ry: 0.42, col: [3]float32{0x2D, 0xD4, 0xBF}, amp: 0.46},
-		{cx: 0.08, cy: 0.52, rx: 0.62, ry: 0.45, col: [3]float32{0x7C, 0x3A, 0xED}, amp: 0.52},
-		{cx: 0.88, cy: 0.86, rx: 0.55, ry: 0.42, col: [3]float32{0xD9, 0x46, 0xEF}, amp: 0.26},
-		{cx: 0.25, cy: 0.12, rx: 0.45, ry: 0.30, col: [3]float32{0x22, 0xD3, 0xEE}, amp: 0.18},
+		{cx: 0.82, cy: 0.08, rx: 0.66, ry: 0.44, col: [3]float32{0xE8, 0xE8, 0xEC}, amp: 0.13},
+		{cx: 0.08, cy: 0.55, rx: 0.62, ry: 0.46, col: [3]float32{0x9A, 0x9A, 0xA4}, amp: 0.10},
+		{cx: 0.88, cy: 0.88, rx: 0.55, ry: 0.42, col: [3]float32{0xB8, 0xB8, 0xC0}, amp: 0.07},
+		{cx: 0.22, cy: 0.10, rx: 0.45, ry: 0.30, col: [3]float32{0xFF, 0xFF, 0xFF}, amp: 0.05},
 	}
 
-	// Base diagonal gradient: deep indigo -> violet -> dark teal.
-	c0 := [3]float32{0x12, 0x09, 0x2E}
-	c1 := [3]float32{0x2C, 0x14, 0x5E}
-	c2 := [3]float32{0x0A, 0x3D, 0x4A}
+	// Base diagonal gradient: near-black graphite.
+	c0 := [3]float32{0x0B, 0x0B, 0x0D}
+	c1 := [3]float32{0x16, 0x16, 0x1A}
+	c2 := [3]float32{0x07, 0x07, 0x09}
 
 	for y := 0; y < h; y++ {
 		fy := float32(y) / float32(h-1)

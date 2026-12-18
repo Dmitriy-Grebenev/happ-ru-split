@@ -15,13 +15,18 @@ type Snapshot struct {
 	Active bool `json:"active"`
 	// TUN is the Happ TUN interface the rules were applied for.
 	TUN string `json:"tun,omitempty"`
-	// Gateway / Device describe the physical uplink used in table 100.
+	// Gateway / Device describe the physical IPv4 uplink.
 	Gateway string `json:"gateway,omitempty"`
 	Device  string `json:"device,omitempty"`
-	// Prefixes is the number of normalized RU prefixes in the set.
-	Prefixes int `json:"prefixes,omitempty"`
-	// ListHash identifies the CIDR list that was applied (hex SHA-256).
-	ListHash string `json:"listHash,omitempty"`
+	// Gateway6 / Device6 describe the physical IPv6 uplink (optional).
+	Gateway6 string `json:"gateway6,omitempty"`
+	Device6  string `json:"device6,omitempty"`
+	// Prefixes / Prefixes6 are the number of normalized RU prefixes.
+	Prefixes  int `json:"prefixes,omitempty"`
+	Prefixes6 int `json:"prefixes6,omitempty"`
+	// ListHash / ListHash6 identify the CIDR lists that were applied.
+	ListHash  string `json:"listHash,omitempty"`
+	ListHash6 string `json:"listHash6,omitempty"`
 	// PID of the daemon that owns the state.
 	PID int `json:"pid,omitempty"`
 	// UpdatedAt is the last change time (Unix seconds).

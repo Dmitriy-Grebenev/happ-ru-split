@@ -16,25 +16,23 @@ import (
 	"gioui.org/widget"
 )
 
-// Palette: deep indigo/violet background with turquoise and violet accents.
+// Palette: monochrome dark theme inspired by Happ (black/white/graphite).
 var (
-	colText      = color.NRGBA{R: 0xF8, G: 0xFA, B: 0xFC, A: 0xFF}
-	colTextSoft  = color.NRGBA{R: 0xE6, G: 0xEC, B: 0xF5, A: 0xDE}
-	colTextMuted = color.NRGBA{R: 0xD5, G: 0xDB, B: 0xE8, A: 0xA8}
+	colText      = color.NRGBA{R: 0xFA, G: 0xFA, B: 0xFB, A: 0xFF}
+	colTextSoft  = color.NRGBA{R: 0xD4, G: 0xD4, B: 0xD8, A: 0xE6}
+	colTextMuted = color.NRGBA{R: 0xA1, G: 0xA1, B: 0xAA, A: 0xCC}
 
-	colTeal       = color.NRGBA{R: 0x2D, G: 0xD4, B: 0xBF, A: 0xFF}
-	colTealSoft   = color.NRGBA{R: 0x5E, G: 0xEA, B: 0xD4, A: 0xFF}
-	colViolet     = color.NRGBA{R: 0x8B, G: 0x5C, B: 0xF6, A: 0xFF}
-	colVioletSoft = color.NRGBA{R: 0xA7, G: 0x8B, B: 0xFA, A: 0xFF}
-	colPink       = color.NRGBA{R: 0xE8, G: 0x79, B: 0xF9, A: 0xFF}
-	colRose       = color.NRGBA{R: 0xFB, G: 0x71, B: 0x85, A: 0xFF}
-	colCardGlass  = color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0x16}
-	colCardBorder = color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0x3A}
-	colInfoGlass  = color.NRGBA{R: 0x0B, G: 0x07, B: 0x22, A: 0x6E}
-	colInfoBorder = color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0x24}
-	colDivider    = color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0x1E}
-	colOffTrack   = color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0x26}
-	colOffKnob    = color.NRGBA{R: 0xEC, G: 0xEF, B: 0xF8, A: 0xFF}
+	colWhite      = color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0xFF}
+	colInk        = color.NRGBA{R: 0x0A, G: 0x0A, B: 0x0C, A: 0xFF}
+	colCardGlass  = color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0x14}
+	colCardBorder = color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0x2E}
+	colInfoGlass  = color.NRGBA{R: 0x0A, G: 0x0A, B: 0x0C, A: 0xB8}
+	colInfoBorder = color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0x22}
+	colDivider    = color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0x1A}
+	colOffTrack   = color.NRGBA{R: 0x1C, G: 0x1C, B: 0x20, A: 0xFF}
+	colOffKnob    = color.NRGBA{R: 0xF4, G: 0xF4, B: 0xF5, A: 0xFF}
+	colOnTrackTop = color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0xFF}
+	colOnTrackBot = color.NRGBA{R: 0xC8, G: 0xC8, B: 0xCF, A: 0xFF}
 )
 
 func withAlpha(c color.NRGBA, a uint8) color.NRGBA {
@@ -165,14 +163,6 @@ func hSpace(w unit.Dp) layout.FlexChild {
 	})
 }
 
-// fullWidthWidget forces the widget to occupy the full available width.
-func fullWidthWidget(gtx layout.Context, w layout.Widget) layout.Dimensions {
-	gtx.Constraints.Min.X = gtx.Constraints.Max.X
-	d := w(gtx)
-	d.Size.X = gtx.Constraints.Max.X
-	return d
-}
-
 // bgThenContent records content, draws the background sized to the content,
 // then replays the content on top. This gives "auto-sized card" behaviour.
 func bgThenContent(gtx layout.Context, content layout.Widget, bg func(gtx layout.Context, r image.Rectangle)) layout.Dimensions {
@@ -193,13 +183,6 @@ func clamp01(v float32) float32 {
 
 func maxInt(a, b int) int {
 	if a > b {
-		return a
-	}
-	return b
-}
-
-func minInt(a, b int) int {
-	if a < b {
 		return a
 	}
 	return b

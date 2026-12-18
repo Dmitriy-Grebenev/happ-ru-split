@@ -31,18 +31,23 @@ import (
 // Set by -ldflags "-X main.version=...".
 var version = "dev"
 
-const cidrURL = "https://raw.githubusercontent.com/ipverse/rir-ip/master/country/ru/ipv4-aggregated.txt"
+const (
+	cidrURL  = "https://raw.githubusercontent.com/ipverse/rir-ip/master/country/ru/ipv4-aggregated.txt"
+	cidrURL6 = "https://raw.githubusercontent.com/ipverse/rir-ip/master/country/ru/ipv6-aggregated.txt"
+)
 
-var defaultListPath, defaultStatePath = platformDefaultPaths()
+var defaultListPath, defaultListPath6, defaultStatePath = platformDefaultPaths()
 
 type commonFlags struct {
 	list  string
+	list6 string
 	state string
 	debug bool
 }
 
 func (c *commonFlags) register(fs *flag.FlagSet) {
-	fs.StringVar(&c.list, "list", envOr("HAPP_RU_SPLIT_LIST", defaultListPath), "path to the RU CIDR list")
+	fs.StringVar(&c.list, "list", envOr("HAPP_RU_SPLIT_LIST", defaultListPath), "path to the RU IPv4 CIDR list")
+	fs.StringVar(&c.list6, "list6", envOr("HAPP_RU_SPLIT_LIST6", defaultListPath6), "path to the RU IPv6 CIDR list")
 	fs.StringVar(&c.state, "state", envOr("HAPP_RU_SPLIT_STATE", defaultStatePath), "path to the state file")
 	fs.BoolVar(&c.debug, "debug", os.Getenv("HAPP_RU_SPLIT_DEBUG") != "", "verbose logging")
 }
@@ -77,6 +82,8 @@ func run(args []string) int {
 		return cmdGUI(rest)
 	case "set-enabled":
 		return cmdSetEnabled(rest)
+	case "doctor":
+		return cmdDoctor(rest)
 	case "version", "-v", "--version":
 		fmt.Println("happ-ru-split", version)
 		return 0
@@ -91,7 +98,7 @@ func run(args []string) int {
 }
 
 func usage(w io.Writer) {
-	fmt.Fprint(w, `happ-ru-split — Russian IPv4 subnets bypass the Happ TUN tunnel
+	_, _ = fmt.Fprint(w, `happ-ru-split — Russian IPv4 subnets bypass the Happ TUN tunnel
 
 Usage:
   happ-ru-split run [flags]            run the background daemon (root, systemd)
@@ -100,10 +107,12 @@ Usage:
   happ-ru-split update-cidrs [--list PATH] [--url URL]
   happ-ru-split gui                     open the graphical window
   happ-ru-split set-enabled on|off      enable/disable the daemon (root)
+  happ-ru-split doctor                  diagnose the setup
   happ-ru-split version
 
 Flags:
-  --list PATH    RU CIDR list (default `+defaultListPath+`)
+  --list PATH    RU IPv4 CIDR list (default `+defaultListPath+`)
+  --list6 PATH   RU IPv6 CIDR list (default `+defaultListPath6+`)
   --state PATH   state file (default `+defaultStatePath+`)
   --debug        verbose logging
 `)
@@ -129,6 +138,7 @@ func cmdRun(args []string) int {
 	log.Info("starting happ-ru-split", "version", version, "list", cf.list)
 	err := runDaemon(context.Background(), daemon.Options{
 		ListPath:     cf.list,
+		ListPath6:    cf.list6,
 		StatePath:    cf.state,
 		Log:          log,
 		PollInterval: *poll,
@@ -147,6 +157,7 @@ type statusOutput struct {
 	Gateway       string `json:"gateway,omitempty"`
 	Device        string `json:"device,omitempty"`
 	Prefixes      int    `json:"prefixes"`
+	Prefixes6     int    `json:"prefixes6,omitempty"`
 	ListHash      string `json:"listHash,omitempty"`
 	StateFile     string `json:"stateFile"`
 	Error         string `json:"error,omitempty"`
@@ -196,6 +207,7 @@ func buildStatus(ctx context.Context, cf commonFlags) statusOutput {
 	if snapErr == nil {
 		if out.RulesActive {
 			out.Prefixes = snap.Prefixes
+			out.Prefixes6 = snap.Prefixes6
 			out.ListHash = snap.ListHash
 		}
 		if snap.Error != "" && !out.RulesActive {
@@ -228,7 +240,11 @@ func formatStatus(s statusOutput) string {
 	fmt.Fprintf(&b, "Split rules    : %s\n", yn(s.RulesActive))
 	if s.RulesActive {
 		fmt.Fprintf(&b, "Uplink         : via %s dev %s\n", s.Gateway, s.Device)
-		fmt.Fprintf(&b, "RU prefixes    : %d\n", s.Prefixes)
+		if s.Prefixes6 > 0 {
+			fmt.Fprintf(&b, "RU prefixes    : %d IPv4 + %d IPv6\n", s.Prefixes, s.Prefixes6)
+		} else {
+			fmt.Fprintf(&b, "RU prefixes    : %d\n", s.Prefixes)
+		}
 	}
 	if s.Error != "" {
 		fmt.Fprintf(&b, "Last error     : %s\n", s.Error)
@@ -295,25 +311,54 @@ func cmdSetEnabled(args []string) int {
 
 func cmdUpdateCIDRs(args []string) int {
 	fs := flag.NewFlagSet("update-cidrs", flag.ContinueOnError)
-	list := fs.String("list", envOr("HAPP_RU_SPLIT_LIST", defaultListPath), "destination CIDR file")
-	url := fs.String("url", cidrURL, "source URL")
+	list := fs.String("list", envOr("HAPP_RU_SPLIT_LIST", defaultListPath), "destination IPv4 CIDR file")
+	list6 := fs.String("list6", envOr("HAPP_RU_SPLIT_LIST6", defaultListPath6), "destination IPv6 CIDR file")
+	url := fs.String("url", cidrURL, "IPv4 source URL")
+	url6 := fs.String("url6", cidrURL6, "IPv6 source URL")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if err := updateCIDRs(*url, *list); err != nil {
-		fmt.Fprintln(os.Stderr, "update-cidrs:", err)
+	if err := updateCIDRs(*url, *list, false); err != nil {
+		fmt.Fprintln(os.Stderr, "update-cidrs (IPv4):", err)
+		return 1
+	}
+	if err := updateCIDRs(*url6, *list6, true); err != nil {
+		fmt.Fprintln(os.Stderr, "update-cidrs (IPv6):", err)
 		return 1
 	}
 	return 0
 }
 
-func updateCIDRs(url, dest string) error {
+func cmdDoctor(args []string) int {
+	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
+	var cf commonFlags
+	cf.register(fs)
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	checks := control.Doctor(ctx)
+	failed := false
+	for _, c := range checks {
+		fmt.Printf("[%-4s] %-24s %s\n", c.Status, c.Name, c.Detail)
+		if c.Status == "FAIL" {
+			failed = true
+		}
+	}
+	if failed {
+		return 1
+	}
+	return 0
+}
+
+func updateCIDRs(url, dest string, v6 bool) error {
 	client := &http.Client{Timeout: 60 * time.Second}
 	resp, err := client.Get(url)
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("GET %s: %s", url, resp.Status)
 	}
@@ -321,11 +366,20 @@ func updateCIDRs(url, dest string) error {
 	if err != nil {
 		return err
 	}
-	list, err := cidrs.Parse(body)
+	var list *cidrs.List
+	if v6 {
+		list, err = cidrs.Parse6(body)
+	} else {
+		list, err = cidrs.Parse(body)
+	}
 	if err != nil {
 		return fmt.Errorf("parse: %w", err)
 	}
-	if len(list.Prefixes) < 1000 {
+	minCount := 1000
+	if v6 {
+		minCount = 500
+	}
+	if len(list.Prefixes) < minCount {
 		return fmt.Errorf("suspiciously small list: %d prefixes", len(list.Prefixes))
 	}
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {

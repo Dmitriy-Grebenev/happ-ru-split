@@ -6,16 +6,16 @@
   <vendor>Happ RU Split</vendor>
   <icon_name>happ-ru-split</icon_name>
   <action id="ru.happ.happ-ru-split.set-enabled">
-    <description>Управление разделением трафика Happ</description>
-    <description xml:lang="en">Control Happ split tunneling</description>
-    <message>Требуются права администратора, чтобы включить или выключить разделение трафика Happ</message>
-    <message xml:lang="en">Administrator authentication is required to enable or disable Happ split tunneling</message>
+    <description>Управление Happ RU Split</description>
+    <description xml:lang="en">Control Happ RU Split</description>
+    <message>Требуются права администратора для управления разделением трафика Happ RU Split</message>
+    <message xml:lang="en">Administrator authentication is required to manage Happ RU Split</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>
       <allow_active>auth_admin_keep</allow_active>
     </defaults>
-    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/bin/happ-ru-split</annotate>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/happ-ru-split</annotate>
     <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
   </action>
 </policyconfig>

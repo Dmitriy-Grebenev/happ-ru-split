@@ -18,7 +18,7 @@ import (
 
 // TestSnapshot renders the window offscreen. It is a manual visual check:
 //
-//	SNAPSHOT=out.png go test -tags novulkan ./internal/gui -run TestSnapshot
+//	SNAPSHOT=$PWD/docs/screenshot.png go test -tags novulkan ./internal/gui -run TestSnapshot
 func TestSnapshot(t *testing.T) {
 	out := os.Getenv("SNAPSHOT")
 	if out == "" {
@@ -29,9 +29,14 @@ func TestSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	bg := makeBackground(640, 960)
+	lang := os.Getenv("SNAPSHOT_LANG")
+	if lang == "" {
+		lang = "ru"
+	}
 	a := &App{
-		version: "0.2.0",
+		version: "0.3.0",
 		shaper:  shaper,
+		lang:    lang,
 		bgOp:    paint.NewImageOp(bg),
 		bgW:     bg.Bounds().Dx(),
 		bgH:     bg.Bounds().Dy(),
@@ -43,6 +48,8 @@ func TestSnapshot(t *testing.T) {
 			Gateway:       "192.168.2.1",
 			Device:        "wlp2s0",
 			Prefixes:      8706,
+			Prefixes6:     1240,
+			ListUpdated:   "18.12.2026",
 		},
 	}
 	if a.status.Enabled {
@@ -78,7 +85,7 @@ func TestSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	if err := png.Encode(f, img); err != nil {
 		t.Fatal(err)
 	}

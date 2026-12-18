@@ -10,12 +10,12 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"os/exec"
 	"strings"
 	"time"
 
 	"gioui.org/app"
 	"gioui.org/f32"
-	"gioui.org/font"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -33,11 +33,17 @@ const (
 	winH = 700
 )
 
-// App holds the GUI state. All fields are touched only on the window goroutine
-// (except the channels and the immutable ops/window pointers).
+type actionMsg struct {
+	kind string // "toggle" | "update"
+	err  error
+}
+
+// App holds the GUI state. Fields are touched only on the window goroutine
+// (except channels and immutable pointers).
 type App struct {
 	version string
 	shaper  *gtext.Shaper
+	lang    string
 
 	bgOp paint.ImageOp
 	bgW  int
@@ -45,20 +51,28 @@ type App struct {
 
 	window *app.Window
 
-	toggle widget.Clickable
+	toggle    widget.Clickable
+	updateBtn widget.Clickable
+	langBtn   widget.Clickable
 
 	status control.Status
-	busy   bool
-	errMsg string
 
-	knob    float32
-	hover   float32
-	pulse   float32
-	last    time.Time
-	lastErr string
+	busy     bool
+	listBusy bool
+	errMsg   string
+	notice   string
+
+	knob  float32
+	hover float32
+	pulse float32
+	last  time.Time
+
+	primed      bool
+	prevEnabled bool
+	prevRules   bool
 
 	statusCh  chan control.Status
-	actionCh  chan error
+	actionCh  chan actionMsg
 	refreshCh chan struct{}
 }
 
@@ -72,11 +86,12 @@ func Run(version string) error {
 	a := &App{
 		version:   version,
 		shaper:    shaper,
+		lang:      detectLang(),
 		bgOp:      paint.NewImageOp(bg),
 		bgW:       bg.Bounds().Dx(),
 		bgH:       bg.Bounds().Dy(),
 		statusCh:  make(chan control.Status, 2),
-		actionCh:  make(chan error, 2),
+		actionCh:  make(chan actionMsg, 4),
 		refreshCh: make(chan struct{}, 1),
 	}
 
@@ -87,7 +102,7 @@ func Run(version string) error {
 		app.Size(unit.Dp(winW), unit.Dp(winH)),
 		app.MinSize(unit.Dp(440), unit.Dp(650)),
 		app.MaxSize(unit.Dp(560), unit.Dp(820)),
-		app.StatusColor(color.NRGBA{R: 0x16, G: 0x0B, B: 0x33, A: 0xFF}),
+		app.StatusColor(color.NRGBA{R: 0x0B, G: 0x0B, B: 0x0D, A: 0xFF}),
 	)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -115,6 +130,8 @@ func Run(version string) error {
 	return <-done
 }
 
+func (a *App) t() tr { return translations[a.lang] }
+
 func (a *App) statusLoop(ctx context.Context) {
 	fetch := func() {
 		fctx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -126,13 +143,13 @@ func (a *App) statusLoop(ctx context.Context) {
 		}
 	}
 	fetch()
-	t := time.NewTicker(time.Second)
-	defer t.Stop()
+	tk := time.NewTicker(time.Second)
+	defer tk.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case <-tk.C:
 			fetch()
 		case <-a.refreshCh:
 			fetch()
@@ -141,7 +158,6 @@ func (a *App) statusLoop(ctx context.Context) {
 }
 
 func (a *App) pushStatus(st control.Status) {
-	// Keep the freshest value only.
 	select {
 	case <-a.statusCh:
 	default:
@@ -152,19 +168,55 @@ func (a *App) pushStatus(st control.Status) {
 	}
 }
 
+func (a *App) applyStatus(st control.Status) {
+	t := a.t()
+	if a.primed {
+		if st.Enabled && st.RulesActive && !a.prevRules {
+			notify("Happ RU Split", t.NotifyOnBody)
+		}
+		if !st.Enabled && a.prevEnabled {
+			notify("Happ RU Split", t.NotifyOffBody)
+		}
+	} else {
+		a.primed = true
+	}
+	a.prevEnabled = st.Enabled
+	a.prevRules = st.RulesActive
+	a.status = st
+}
+
+func notify(title, body string) {
+	if _, err := exec.LookPath("notify-send"); err != nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = exec.CommandContext(ctx, "notify-send", "-a", "Happ RU Split", "-i", "happ-ru-split", title, body).Run()
+	}()
+}
+
 func (a *App) drain() {
+	t := a.t()
 	for {
 		select {
 		case st := <-a.statusCh:
-			a.status = st
-		case err := <-a.actionCh:
-			a.busy = false
-			if err != nil {
-				if errors.Is(err, control.ErrCancelled) {
-					a.errMsg = "Авторизация отменена"
+			a.applyStatus(st)
+		case msg := <-a.actionCh:
+			switch msg.kind {
+			case "toggle":
+				a.busy = false
+			case "update":
+				a.listBusy = false
+			}
+			if msg.err != nil {
+				if errors.Is(msg.err, control.ErrCancelled) {
+					a.errMsg = t.AuthCanceled
 				} else {
-					a.errMsg = shortErr(err)
+					a.errMsg = shortErr(msg.err)
 				}
+			} else if msg.kind == "update" {
+				a.notice = t.UpdatedDone
 			}
 		default:
 			return
@@ -188,12 +240,35 @@ func (a *App) startToggle() {
 	target := !a.status.Enabled
 	a.busy = true
 	a.errMsg = ""
+	a.notice = ""
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
 		err := control.SetEnabled(ctx, target)
 		select {
-		case a.actionCh <- err:
+		case a.actionCh <- actionMsg{kind: "toggle", err: err}:
+		default:
+		}
+		select {
+		case a.refreshCh <- struct{}{}:
+		default:
+		}
+		if a.window != nil {
+			a.window.Invalidate()
+		}
+	}()
+}
+
+func (a *App) startUpdateList() {
+	a.listBusy = true
+	a.errMsg = ""
+	a.notice = ""
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		err := control.UpdateList(ctx)
+		select {
+		case a.actionCh <- actionMsg{kind: "update", err: err}:
 		default:
 		}
 		select {
@@ -208,52 +283,64 @@ func (a *App) startToggle() {
 
 // UI state helpers -----------------------------------------------------------
 
-func (a *App) stateLabel() (text string, accent color.NRGBA) {
+type pillStyle struct {
+	label  string
+	fg     color.NRGBA
+	bg     color.NRGBA
+	border color.NRGBA
+	filled bool
+}
+
+func (a *App) pill() pillStyle {
+	t := a.t()
 	switch {
 	case a.busy:
-		return "ПРИМЕНЯЕТСЯ", colVioletSoft
+		return pillStyle{label: t.PillBusy, fg: colText, bg: withAlpha(colWhite, 0x16), border: withAlpha(colWhite, 0x55)}
 	case a.status.Enabled && a.status.RulesActive:
-		return "АКТИВНО", colTealSoft
+		return pillStyle{label: t.PillActive, fg: colInk, bg: colText, border: colText, filled: true}
 	case a.status.Enabled:
-		return "ОЖИДАНИЕ HAPP", colVioletSoft
+		return pillStyle{label: t.PillWaiting, fg: colText, bg: withAlpha(colWhite, 0x14), border: withAlpha(colWhite, 0x4A)}
 	default:
-		return "ВЫКЛЮЧЕНО", colTextMuted
+		return pillStyle{label: t.PillOff, fg: colTextMuted, bg: withAlpha(colWhite, 0x0C), border: withAlpha(colWhite, 0x24)}
 	}
 }
 
 func (a *App) heroTitle() string {
+	t := a.t()
 	if a.status.Enabled {
 		if a.status.RulesActive {
-			return "Разделение включено"
+			return t.HeroTitleOn
 		}
-		return "Ожидание Happ"
+		return t.HeroTitleWait
 	}
-	return "Разделение выключено"
+	return t.HeroTitleOff
 }
 
 func (a *App) heroSubtitle() string {
+	t := a.t()
 	switch {
 	case a.busy:
-		return "Подтвердите действие в системном окне…"
+		return t.HeroSubBusy
 	case a.status.Enabled && a.status.RulesActive:
-		return "Российские IPv4-адреса идут напрямую, минуя туннель. Остальной трафик — через Happ."
-	case a.status.Enabled && a.status.HappTUN == "":
-		return "Всё готово. Подключитесь к серверу в Happ — разделение включится автоматически."
+		return t.HeroSubOn
 	case a.status.Enabled:
-		return "Туннель Happ найден, применяем маршруты…"
+		return t.HeroSubWait
 	default:
-		return "Весь трафик идёт через Happ. Включите переключатель, чтобы российские адреса шли напрямую."
+		return t.HeroSubOff
 	}
 }
 
-func (a *App) visibleError() string {
+func (a *App) visibleMessage() (string, bool) {
 	if a.errMsg != "" {
-		return a.errMsg
+		return a.errMsg, true
+	}
+	if a.notice != "" {
+		return a.notice, false
 	}
 	if a.status.Error != "" {
-		return shortErr(errors.New(a.status.Error))
+		return shortErr(errors.New(a.status.Error)), true
 	}
-	return ""
+	return "", false
 }
 
 func formatPrefixes(n int) string {
@@ -261,15 +348,21 @@ func formatPrefixes(n int) string {
 		return "—"
 	}
 	s := fmt.Sprintf("%d", n)
-	// Thin grouping with non-breaking spaces: 8 706.
 	var b strings.Builder
 	for i, r := range s {
 		if i > 0 && (len(s)-i)%3 == 0 {
-			b.WriteRune('\u202F')
+			b.WriteRune('\u00A0')
 		}
 		b.WriteRune(r)
 	}
 	return b.String()
+}
+
+func formatPrefixesBoth(v4, v6 int) string {
+	if v6 > 0 {
+		return formatPrefixes(v4) + " + " + formatPrefixes(v6) + " v6"
+	}
+	return formatPrefixes(v4)
 }
 
 // Layout ---------------------------------------------------------------------
@@ -290,7 +383,6 @@ func (a *App) layout(gtx layout.Context) {
 		dt = 0.1
 	}
 
-	// Animations: toggle knob, hover glow, gentle pulse of the status dot.
 	target := float32(0)
 	if a.status.Enabled {
 		target = 1
@@ -359,6 +451,7 @@ func (a *App) drawBackground(gtx layout.Context) {
 
 // Header: logo, title and status pill.
 func (a *App) header(gtx layout.Context) layout.Dimensions {
+	t := a.t()
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return a.logo(gtx) }),
 		hSpace(12),
@@ -368,7 +461,7 @@ func (a *App) header(gtx layout.Context) layout.Dimensions {
 					return drawText(gtx, a.shaper, "RU Split", textOpts{size: unit.Sp(23), weight: wExtraBold, color: colText, lines: 1})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return drawText(gtx, a.shaper, "Happ · прямые российские IP", textOpts{size: unit.Sp(11.5), weight: wMedium, color: colTextMuted, lines: 1})
+					return drawText(gtx, a.shaper, t.Subtitle, textOpts{size: unit.Sp(11.5), weight: wMedium, color: colTextMuted, lines: 1})
 				}),
 			)
 		}),
@@ -380,18 +473,16 @@ func (a *App) logo(gtx layout.Context) layout.Dimensions {
 	size := gtx.Dp(unit.Dp(46))
 	r := image.Rect(0, 0, size, size)
 	radius := gtx.Dp(unit.Dp(15))
-	fillGradientRRect(gtx, r, radius, colTeal, colViolet, false)
-	// subtle inner highlight
-	fillRRect(gtx, image.Rect(1, 1, size-1, size/2), radius/2, color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0x18})
+	fillGradientRRect(gtx, r, radius, colOnTrackTop, colOnTrackBot, false)
+	fillRRect(gtx, image.Rect(1, 1, size-1, size/2), radius/2, color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0x40})
 
-	// Split-route glyph: one source dot branching to two destination dots.
-	cx := float32(size) * 0.28
+	cx := float32(size) * 0.30
 	cy := float32(size) * 0.50
 	p1 := f32.Pt(cx, cy)
 	p2 := f32.Pt(float32(size)*0.72, float32(size)*0.27)
 	p3 := f32.Pt(float32(size)*0.72, float32(size)*0.73)
 	stroke := float32(gtx.Dp(unit.Dp(2.4)))
-	col := color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0xF2}
+	col := colInk
 
 	var path clip.Path
 	path.Begin(gtx.Ops)
@@ -409,42 +500,45 @@ func (a *App) logo(gtx layout.Context) layout.Dimensions {
 
 	dot := gtx.Dp(unit.Dp(3.2))
 	fillCircle(gtx, image.Pt(int(cx), int(cy)), dot, col)
-	fillRRect(gtx, image.Rect(int(p2.X)-dot, int(p2.Y)-dot, int(p2.X)+dot, int(p2.Y)+dot), dot, withAlpha(col, 0xF2))
-	fillRRect(gtx, image.Rect(int(p3.X)-dot, int(p3.Y)-dot, int(p3.X)+dot, int(p3.Y)+dot), dot, withAlpha(col, 0xF2))
+	fillRRect(gtx, image.Rect(int(p2.X)-dot, int(p2.Y)-dot, int(p2.X)+dot, int(p2.Y)+dot), dot, col)
+	fillRRect(gtx, image.Rect(int(p3.X)-dot, int(p3.Y)-dot, int(p3.X)+dot, int(p3.Y)+dot), dot, col)
 
 	return layout.Dimensions{Size: r.Size()}
 }
 
 func (a *App) statusPill(gtx layout.Context) layout.Dimensions {
-	label, accent := a.stateLabel()
+	ps := a.pill()
 	return bgThenContent(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Top: unit.Dp(7), Bottom: unit.Dp(7), Left: unit.Dp(11), Right: unit.Dp(13)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return a.statusDot(gtx, accent) }),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return a.statusDot(gtx, ps) }),
 				hSpace(7),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return drawText(gtx, a.shaper, label, textOpts{size: unit.Sp(10), weight: wBold, color: accent, lines: 1})
+					return drawText(gtx, a.shaper, ps.label, textOpts{size: unit.Sp(10), weight: wBold, color: ps.fg, lines: 1})
 				}),
 			)
 		})
 	}, func(gtx layout.Context, r image.Rectangle) {
 		rad := r.Dy() / 2
-		fillRRect(gtx, r, rad, withAlpha(accent, 0x1F))
-		strokeRRect(gtx, r, rad, gtx.Dp(1), withAlpha(accent, 0x66))
+		fillRRect(gtx, r, rad, ps.bg)
+		strokeRRect(gtx, r, rad, gtx.Dp(1), ps.border)
 	})
 }
 
-func (a *App) statusDot(gtx layout.Context, accent color.NRGBA) layout.Dimensions {
+func (a *App) statusDot(gtx layout.Context, ps pillStyle) layout.Dimensions {
 	size := gtx.Dp(unit.Dp(10))
 	center := image.Pt(size/2, size/2)
-	// Gentle pulsing halo.
 	p := 0.5 + 0.5*float32(math.Sin(float64(a.pulse)))
 	haloA := uint8(40 + 45*p)
-	if !a.status.Enabled {
-		haloA = 25
+	if !ps.filled {
+		haloA = 28
 	}
-	fillCircle(gtx, center, center.X, withAlpha(accent, haloA))
-	fillCircle(gtx, center, gtx.Dp(unit.Dp(3.2)), accent)
+	halo := withAlpha(ps.fg, haloA)
+	if ps.filled {
+		halo = withAlpha(colInk, haloA)
+	}
+	fillCircle(gtx, center, center.X, halo)
+	fillCircle(gtx, center, gtx.Dp(unit.Dp(3.2)), ps.fg)
 	return layout.Dimensions{Size: image.Pt(size, size)}
 }
 
@@ -471,9 +565,13 @@ func (a *App) heroCard(gtx layout.Context) layout.Dimensions {
 				vSpace(12),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return a.toggleRow(gtx) }),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if msg := a.visibleError(); msg != "" {
+					if msg, isErr := a.visibleMessage(); msg != "" {
+						col := colTextMuted
+						if isErr {
+							col = colText
+						}
 						return layout.Inset{Top: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return drawText(gtx, a.shaper, msg, textOpts{size: unit.Sp(10.5), weight: wSemiBold, color: colRose, lines: 2, fullWidth: true, lineHeight: 1.25})
+							return drawText(gtx, a.shaper, msg, textOpts{size: unit.Sp(10.5), weight: wSemiBold, color: col, lines: 2, fullWidth: true, lineHeight: 1.25})
 						})
 					}
 					return layout.Dimensions{}
@@ -483,49 +581,50 @@ func (a *App) heroCard(gtx layout.Context) layout.Dimensions {
 	}, func(gtx layout.Context, r image.Rectangle) {
 		rad := gtx.Dp(unit.Dp(26))
 		fillRRect(gtx, r, rad, colCardGlass)
-		// Top-edge sheen.
 		sheen := image.Rect(r.Min.X+1, r.Min.Y+1, r.Max.X-1, r.Min.Y+gtx.Dp(unit.Dp(64)))
-		fillGradientRRect(gtx, sheen, rad, color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0x12}, color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0x00}, false)
+		fillGradientRRect(gtx, sheen, rad, color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0x10}, color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0x00}, false)
 		strokeRRect(gtx, r, rad, gtx.Dp(1), colCardBorder)
 	})
 }
 
 func (a *App) heroHeader(gtx layout.Context) layout.Dimensions {
+	t := a.t()
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return drawText(gtx, a.shaper, "УПРАВЛЕНИЕ", textOpts{size: unit.Sp(10), weight: wBold, color: colTealSoft, lines: 1})
+			return drawText(gtx, a.shaper, t.Eyebrow, textOpts{size: unit.Sp(10), weight: wBold, color: colTextMuted, lines: 1})
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return layout.Dimensions{Size: gtx.Constraints.Min}
 		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return a.chip(gtx, "IPv4") }),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return a.chip(gtx, "IPv4 · IPv6") }),
 	)
 }
 
 func (a *App) chip(gtx layout.Context, label string) layout.Dimensions {
 	return bgThenContent(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(9), Right: unit.Dp(9)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return drawText(gtx, a.shaper, label, textOpts{size: unit.Sp(9.5), weight: wBold, color: colVioletSoft, lines: 1})
+			return drawText(gtx, a.shaper, label, textOpts{size: unit.Sp(9.5), weight: wBold, color: colTextSoft, lines: 1})
 		})
 	}, func(gtx layout.Context, r image.Rectangle) {
-		fillRRect(gtx, r, r.Dy()/2, withAlpha(colViolet, 0x2C))
-		strokeRRect(gtx, r, r.Dy()/2, gtx.Dp(1), withAlpha(colVioletSoft, 0x55))
+		fillRRect(gtx, r, r.Dy()/2, withAlpha(colWhite, 0x12))
+		strokeRRect(gtx, r, r.Dy()/2, gtx.Dp(1), withAlpha(colWhite, 0x30))
 	})
 }
 
 func (a *App) toggleRow(gtx layout.Context) layout.Dimensions {
-	caption := "Нажмите, чтобы включить"
+	t := a.t()
+	caption := t.ToggleOff
 	if a.status.Enabled {
-		caption = "Нажмите, чтобы выключить"
+		caption = t.ToggleOn
 	}
 	if a.busy {
-		caption = "Применяется…"
+		caption = t.ToggleBusy
 	}
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return drawText(gtx, a.shaper, "Разделение трафика", textOpts{size: unit.Sp(13.5), weight: wSemiBold, color: colText, lines: 1})
+					return drawText(gtx, a.shaper, t.ToggleLabel, textOpts{size: unit.Sp(13.5), weight: wSemiBold, color: colText, lines: 1})
 				}),
 				vSpace(2),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -564,32 +663,34 @@ func (a *App) toggleWidget(gtx layout.Context) layout.Dimensions {
 		track := image.Rect((w-tw)/2, (h-th)/2, (w+tw)/2, (h+th)/2)
 		rad := track.Dy() / 2
 
-		// Quiet translucent track (off) and a soft teal->violet fill (on).
-		offFill := color.NRGBA{R: 0x08, G: 0x05, B: 0x1E, A: 0x99}
-		fillRRect(gtx, track, rad, offFill)
+		// Off: dark graphite track. On: bright white/silver track.
+		fillRRect(gtx, track, rad, colOffTrack)
 		if a.knob > 0.001 {
 			stack := paint.PushOpacity(gtx.Ops, clamp01(a.knob))
-			fillGradientRRect(gtx, track, rad, colTeal, colViolet, true)
-			// Subtle depth: lighter top edge.
-			sheen := image.Rect(track.Min.X+rad/2, track.Min.Y+gtx.Dp(1), track.Max.X-rad/2, track.Min.Y+track.Dy()/2)
-			fillRRect(gtx, sheen, sheen.Dy()/2, color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0x18})
+			fillGradientRRect(gtx, track, rad, colOnTrackTop, colOnTrackBot, true)
 			stack.Pop()
 		}
-		borderA := uint8(0x30 + 0x30*a.knob + 0x20*a.hover)
+		// Fine border, brightening on hover.
+		borderA := uint8(0x30 + 0x20*a.knob + 0x24*a.hover)
 		strokeRRect(gtx, track, rad, gtx.Dp(1), color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: borderA})
 
-		// Minimal white knob with a soft drop shadow.
 		knobD := gtx.Dp(unit.Dp(26))
 		inset := (track.Dy() - knobD) / 2
 		travel := track.Dx() - knobD - 2*inset
 		k := smoothstep(a.knob)
 		kx := track.Min.X + inset + int(float32(travel)*k)
 		ky := track.Min.Y + inset
-		shadowA := uint8(48 - 12*a.knob)
+
+		// Knob: light on dark track, ink on light track.
+		knobCol := mixColor(colOffKnob, colInk, k)
+		shadowA := uint8(60 + 20*k)
 		fillCircle(gtx, image.Pt(kx+knobD/2, ky+knobD/2+gtx.Dp(1)), knobD/2, color.NRGBA{R: 0x00, G: 0x00, B: 0x00, A: shadowA})
 		kr := image.Rect(kx, ky, kx+knobD, ky+knobD)
-		fillGradientRRect(gtx, kr, knobD/2, color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0xFF}, color.NRGBA{R: 0xEA, G: 0xEE, B: 0xF8, A: 0xFF}, false)
-
+		fillCircle(gtx, image.Pt(kx+knobD/2, ky+knobD/2), knobD/2, knobCol)
+		if k < 0.5 {
+			hi := image.Rect(kr.Min.X+2, kr.Min.Y+2, kr.Max.X-2, kr.Min.Y+knobD/2)
+			fillGradientRRect(gtx, hi, hi.Dy()/2, color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0x80}, color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0x00}, false)
+		}
 		return layout.Dimensions{Size: image.Pt(w, h)}
 	})
 
@@ -599,57 +700,61 @@ func (a *App) toggleWidget(gtx layout.Context) layout.Dimensions {
 	return dims
 }
 
-// Info card with status rows.
+// Info card with status rows and the list update control.
 func (a *App) infoCard(gtx layout.Context) layout.Dimensions {
-	type row struct {
-		kind   int
-		label  string
-		value  string
-		accent color.NRGBA
-	}
-	tun := "Не подключён"
-	tunAccent := colTextMuted
+	t := a.t()
+
+	tun := t.TunNotConnected
+	tunCol := colTextMuted
 	if a.status.HappTUN != "" {
 		tun = a.status.HappTUN
-		tunAccent = colTealSoft
+		tunCol = colText
 	}
 	uplink := "—"
 	if a.status.Gateway != "" && a.status.Device != "" {
 		uplink = a.status.Gateway + " · " + a.status.Device
+		if a.status.Gateway6 != "" {
+			uplink += " / IPv6"
+		}
 	} else if a.status.Device != "" {
 		uplink = a.status.Device
 	}
-	service := "остановлена"
-	svcAccent := colTextMuted
+	service := t.ServiceStopped
+	svcCol := colTextMuted
 	if a.status.ServiceActive {
-		service = "работает"
-		svcAccent = colTealSoft
+		service = t.ServiceRunning
+		svcCol = colText
 	}
-	rows := []row{
-		{kind: 0, label: "Туннель Happ", value: tun, accent: tunAccent},
-		{kind: 1, label: "Физический шлюз", value: uplink, accent: colVioletSoft},
-		{kind: 2, label: "Российские префиксы", value: formatPrefixes(a.status.Prefixes), accent: colTealSoft},
-		{kind: 3, label: "Служба", value: service, accent: svcAccent},
+	rows := []struct {
+		kind  int
+		label string
+		value string
+		col   color.NRGBA
+	}{
+		{0, t.RowTun, tun, tunCol},
+		{1, t.RowGateway, uplink, colTextSoft},
+		{2, t.RowPrefixes, formatPrefixesBoth(a.status.Prefixes, a.status.Prefixes6), colText},
+		{3, t.RowService, service, svcCol},
 	}
 
 	return bgThenContent(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Top: unit.Dp(10), Bottom: unit.Dp(10), Left: unit.Dp(16), Right: unit.Dp(16)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			children := make([]layout.FlexChild, 0, len(rows)*2)
+			children := make([]layout.FlexChild, 0, len(rows)*2+3)
 			for i, rr := range rows {
 				rr := rr
 				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return a.infoRow(gtx, rr.kind, rr.label, rr.value, rr.accent)
+					return a.infoRow(gtx, rr.kind, rr.label, rr.value, rr.col)
 				}))
 				if i < len(rows)-1 {
 					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: unit.Dp(40)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							h := gtx.Dp(unit.Dp(1))
-							fillRRect(gtx, image.Rect(0, 0, gtx.Constraints.Max.X, h), 0, colDivider)
-							return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, h)}
-						})
+						return a.divider(gtx, 40)
 					}))
 				}
 			}
+			children = append(children,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return a.divider(gtx, 0) }),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return a.updateRow(gtx) }),
+			)
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 		})
 	}, func(gtx layout.Context, r image.Rectangle) {
@@ -659,35 +764,103 @@ func (a *App) infoCard(gtx layout.Context) layout.Dimensions {
 	})
 }
 
-func (a *App) infoRow(gtx layout.Context, kind int, label, value string, accent color.NRGBA) layout.Dimensions {
+func (a *App) divider(gtx layout.Context, indent unit.Dp) layout.Dimensions {
+	h := gtx.Dp(unit.Dp(1))
+	return layout.Inset{Left: indent}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		fillRRect(gtx, image.Rect(0, 0, gtx.Constraints.Max.X, h), 0, colDivider)
+		return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, h)}
+	})
+}
+
+func (a *App) infoRow(gtx layout.Context, kind int, label, value string, col color.NRGBA) layout.Dimensions {
 	return layout.Inset{Top: unit.Dp(9), Bottom: unit.Dp(9)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return a.infoBadge(gtx, kind, accent) }),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return a.infoBadge(gtx, kind, col) }),
 			hSpace(10),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				return drawText(gtx, a.shaper, label, textOpts{size: unit.Sp(12), weight: wMedium, color: colTextMuted, lines: 1})
 			}),
 			hSpace(8),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				// Constrain value width so long interface names truncate.
-				maxW := gtx.Dp(unit.Dp(185))
+				maxW := gtx.Dp(unit.Dp(190))
 				if gtx.Constraints.Max.X > maxW {
 					gtx.Constraints.Max.X = maxW
 				}
-				d := drawText(gtx, a.shaper, value, textOpts{size: unit.Sp(12), weight: wSemiBold, color: accent, lines: 1, align: gtext.End})
-				return d
+				return drawText(gtx, a.shaper, value, textOpts{size: unit.Sp(12), weight: wSemiBold, color: col, lines: 1, align: gtext.End})
 			}),
 		)
 	})
 }
 
-func (a *App) infoBadge(gtx layout.Context, kind int, accent color.NRGBA) layout.Dimensions {
+func (a *App) updateRow(gtx layout.Context) layout.Dimensions {
+	t := a.t()
+	updated := t.UpdatedAt
+	if a.status.ListUpdated != "" {
+		updated = fmt.Sprintf(t.UpdatedAt, a.status.ListUpdated)
+	} else {
+		updated = ""
+	}
+	return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				if updated == "" {
+					return layout.Dimensions{Size: image.Pt(0, 0)}
+				}
+				return drawText(gtx, a.shaper, updated, textOpts{size: unit.Sp(10.5), weight: wMedium, color: colTextMuted, lines: 1})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return a.updateButton(gtx) }),
+		)
+	})
+}
+
+func (a *App) updateButton(gtx layout.Context) layout.Dimensions {
+	t := a.t()
+	clicked := false
+	if !a.listBusy {
+		clicked = a.updateBtn.Clicked(gtx)
+	}
+	hovered := a.updateBtn.Hovered() && !a.listBusy
+	if hovered || a.listBusy {
+		pointer.CursorPointer.Add(gtx.Ops)
+	}
+	label := t.UpdateBtn
+	if a.listBusy {
+		label = t.Updating
+	}
+	dims := a.updateBtn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		hv := uint8(0)
+		if hovered {
+			hv = 1
+		}
+		return bgThenContent(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(11), Right: unit.Dp(11)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return drawText(gtx, a.shaper, label, textOpts{size: unit.Sp(10.5), weight: wSemiBold, color: colText, lines: 1})
+			})
+		}, func(gtx layout.Context, r image.Rectangle) {
+			rad := r.Dy() / 2
+			bgA := uint8(0x12 + 0x0E*hv)
+			borderA := uint8(0x28 + 0x24*hv)
+			if a.listBusy {
+				bgA = 0x08
+				borderA = 0x1A
+			}
+			fillRRect(gtx, r, rad, color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: bgA})
+			strokeRRect(gtx, r, rad, gtx.Dp(1), color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: borderA})
+		})
+	})
+	if clicked {
+		a.startUpdateList()
+	}
+	return dims
+}
+
+func (a *App) infoBadge(gtx layout.Context, kind int, _ color.NRGBA) layout.Dimensions {
 	size := gtx.Dp(unit.Dp(30))
 	r := image.Rect(0, 0, size, size)
 	rad := gtx.Dp(unit.Dp(9))
-	fillRRect(gtx, r, rad, withAlpha(accent, 0x22))
-	strokeRRect(gtx, r, rad, gtx.Dp(1), withAlpha(accent, 0x40))
-	drawGlyph(gtx, r, kind, accent)
+	fillRRect(gtx, r, rad, withAlpha(colWhite, 0x10))
+	strokeRRect(gtx, r, rad, gtx.Dp(1), withAlpha(colWhite, 0x26))
+	drawGlyph(gtx, r, kind, colTextSoft)
 	return layout.Dimensions{Size: r.Size()}
 }
 
@@ -702,9 +875,7 @@ func drawGlyph(gtx layout.Context, box image.Rectangle, kind int, col color.NRGB
 		strokeRRect(gtx, rr, w/2, gtx.Dp(unit.Dp(1.5)), col)
 		fillCircle(gtx, image.Pt(cx, cy+h/4), gtx.Dp(unit.Dp(1.7)), col)
 	case 1: // uplink: three descending bars
-		bars := []struct {
-			w, dy int
-		}{{12, -5}, {8, 0}, {4, 5}}
+		bars := []struct{ w, dy int }{{12, -5}, {8, 0}, {4, 5}}
 		barH := gtx.Dp(unit.Dp(2.2))
 		for _, b := range bars {
 			bw := gtx.Dp(unit.Dp(float32(b.w)))
@@ -730,17 +901,52 @@ func drawGlyph(gtx layout.Context, box image.Rectangle, kind int, col color.NRGB
 }
 
 func (a *App) footer(gtx layout.Context) layout.Dimensions {
-	text := "Работает в TUN-режиме Happ"
+	t := a.t()
+	text := t.Footer
 	if a.version != "" && a.version != "dev" {
 		text += " · v" + a.version
 	}
 	return layout.Inset{Top: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return drawText(gtx, a.shaper, text, textOpts{
-			size: unit.Sp(10.5), weight: wSemiBold, color: color.NRGBA{R: 0xE2, G: 0xE8, B: 0xF0, A: 0x8A},
-			lines: 1, fullWidth: true, align: gtext.Middle,
-		})
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return drawText(gtx, a.shaper, text, textOpts{
+					size: unit.Sp(10.5), weight: wSemiBold, color: color.NRGBA{R: 0xE4, G: 0xE4, B: 0xE7, A: 0x8A},
+					lines: 1,
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return a.langButton(gtx) }),
+		)
 	})
 }
 
-// font helper placeholder to keep font package referenced if needed later.
-var _ = font.Normal
+func (a *App) langButton(gtx layout.Context) layout.Dimensions {
+	clicked := a.langBtn.Clicked(gtx)
+	hovered := a.langBtn.Hovered()
+	if hovered {
+		pointer.CursorPointer.Add(gtx.Ops)
+	}
+	label := strings.ToUpper(a.lang)
+	dims := a.langBtn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		hv := uint8(0)
+		if hovered {
+			hv = 1
+		}
+		return bgThenContent(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return drawText(gtx, a.shaper, label, textOpts{size: unit.Sp(9.5), weight: wBold, color: colTextMuted, lines: 1})
+			})
+		}, func(gtx layout.Context, r image.Rectangle) {
+			rad := r.Dy() / 2
+			fillRRect(gtx, r, rad, color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0x0C + 0x0A*hv})
+			strokeRRect(gtx, r, rad, gtx.Dp(1), color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0x22 + 0x1E*hv})
+		})
+	})
+	if clicked {
+		if a.lang == "ru" {
+			a.lang = "en"
+		} else {
+			a.lang = "ru"
+		}
+	}
+	return dims
+}

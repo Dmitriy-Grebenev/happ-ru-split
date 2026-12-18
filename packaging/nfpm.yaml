@@ -1,0 +1,73 @@
+# Template for nfpm (deb/rpm). __ARCH__ is substituted by tools/build-packages.sh.
+name: happ-ru-split
+arch: __ARCH__
+platform: linux
+version: __VERSION__
+section: net
+priority: optional
+maintainer: Dmitriy Grebenev <d-grebenev@mail.ru>
+description: |
+  Russian IPv4/IPv6 subnets bypass the Happ TUN tunnel.
+  Keeps Russian destinations on the physical uplink while everything else
+  goes through Happ.
+homepage: https://github.com/Dmitriy-Grebenev/happ-ru-split
+license: MIT
+
+contents:
+  - src: bin/happ-ru-split
+    dst: /usr/bin/happ-ru-split
+    file_info:
+      mode: 0755
+  - src: data/ru_cidrs.txt
+    dst: /usr/share/happ-ru-split/ru_cidrs.txt
+    file_info:
+      mode: 0644
+  - src: data/ru_cidrs6.txt
+    dst: /usr/share/happ-ru-split/ru_cidrs6.txt
+    file_info:
+      mode: 0644
+  - src: packaging/systemd/happ-ru-split.service
+    dst: /usr/lib/systemd/system/happ-ru-split.service
+    file_info:
+      mode: 0644
+  - src: packaging/systemd/happ-ru-split-update.service
+    dst: /usr/lib/systemd/system/happ-ru-split-update.service
+    file_info:
+      mode: 0644
+  - src: packaging/systemd/happ-ru-split-update.timer
+    dst: /usr/lib/systemd/system/happ-ru-split-update.timer
+    file_info:
+      mode: 0644
+  - src: packaging/happ-ru-split.desktop
+    dst: /usr/share/applications/happ-ru-split.desktop
+    file_info:
+      mode: 0644
+  - src: packaging/happ-ru-split.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/happ-ru-split.svg
+    file_info:
+      mode: 0644
+  - src: packaging/ru.happ.happ-ru-split.policy
+    dst: /usr/share/polkit-1/actions/ru.happ.happ-ru-split.policy
+    file_info:
+      mode: 0644
+  - src: packaging/happ-ru-split.conf.example
+    dst: /usr/share/happ-ru-split/happ-ru-split.conf.example
+    file_info:
+      mode: 0644
+
+scripts:
+  postinstall: packaging/scripts/postinst.sh
+  preremove: packaging/scripts/prerm.sh
+  postremove: packaging/scripts/postrm.sh
+
+overrides:
+  deb:
+    depends:
+      - iproute2
+    recommends:
+      - libnotify-bin
+  rpm:
+    depends:
+      - iproute
+    suggests:
+      - libnotify

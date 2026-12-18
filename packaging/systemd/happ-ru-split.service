@@ -1,5 +1,5 @@
 [Unit]
-Description=Keep Russian IPv4 subnets outside the Happ TUN tunnel
+Description=Keep Russian IPv4/IPv6 subnets outside the Happ TUN tunnel
 Documentation=https://github.com/Dmitriy-Grebenev/happ-ru-split
 After=network.target
 # Soft dependency: start Happ's daemon first when it exists, but never fail
@@ -9,16 +9,40 @@ Wants=happd.service
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/happ-ru-split run --list /usr/local/share/happ-ru-split/ru_cidrs.txt
-# Root is required: nftables and policy routing are configured by the daemon.
+EnvironmentFile=-/etc/happ-ru-split.conf
+ExecStart=/usr/bin/happ-ru-split run --list /usr/share/happ-ru-split/ru_cidrs.txt --list6 /usr/share/happ-ru-split/ru_cidrs6.txt
+# Root is needed for CAP_NET_ADMIN (ip route); everything else is locked down.
 User=root
-# /run/happ-ru-split for state.json (default state path).
+# /run/happ-ru-split for state.json.
 RuntimeDirectory=happ-ru-split
 RuntimeDirectoryMode=0755
-# On stop, SIGTERM makes the daemon remove its rules. On SIGKILL/crash the
-# rules stay until the next start, which reconciles them.
+# On stop, SIGTERM makes the daemon remove its routes. On SIGKILL/crash the
+# routes stay until the next start, which reconciles them.
 Restart=on-failure
 RestartSec=3s
+
+# --- Hardening ---
+CapabilityBoundingSet=CAP_NET_ADMIN
+AmbientCapabilities=
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+ReadWritePaths=/run/happ-ru-split
 
 [Install]
 WantedBy=multi-user.target

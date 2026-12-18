@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.3.0
+
+- Monochrome GUI in Happ's style: dark graphite background, white/silver glass
+  cards, minimal black-and-white switch, clean settings rows.
+- IPv6 support: bundled `ru_cidrs6.txt` (2,160 prefixes), `ip -6 route` bypass
+  applied automatically when a physical IPv6 default route exists; separate
+  `--list6` / `HAPP_RU_SPLIT_LIST6`; integration-tested in a network namespace.
+- GUI: RU/EN localization (auto-detected, switchable), "Update list" button with
+  last update date, desktop notifications via `notify-send`.
+- `happ-ru-split doctor` diagnostics; optional `/etc/happ-ru-split.conf`
+  (`EnvironmentFile`, `HAPP_RU_SPLIT_IFACE` override).
+- Hardened systemd unit: `CAP_NET_ADMIN` only, `ProtectSystem=strict`,
+  `PrivateTmp`/`PrivateDevices`, read-only kernel interfaces, restricted address
+  families, no new privileges.
+- Standard paths moved to `/usr/bin/happ-ru-split` and
+  `/usr/share/happ-ru-split/`.
+- Release automation: tagged builds publish tarball, `.deb`, `.rpm`,
+  `.pkg.tar.zst` and checksums; one-line installer downloads the latest release
+  without requiring Go; standalone package build script.
+- Tests/CI: network-namespace integration test, ShellCheck, golangci-lint.
+
 ## 0.2.0
 
 - Modern desktop GUI (Gio): turquoise/violet gradient theme, glass cards,

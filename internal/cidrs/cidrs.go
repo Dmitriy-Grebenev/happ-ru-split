@@ -11,13 +11,19 @@ import (
 	"strings"
 )
 
-// List is a sorted, de-duplicated, merged set of IPv4 prefixes.
+// List is a sorted, de-duplicated, merged set of IP prefixes of one family.
 type List struct {
 	Prefixes []netip.Prefix
 }
 
-// Parse reads one prefix per line. Blank lines and '#' comments are ignored.
-func Parse(data []byte) (*List, error) {
+// Parse reads an IPv4 prefix list, one prefix per line. Blank lines and '#'
+// comments are ignored.
+func Parse(data []byte) (*List, error) { return parseFamily(data, false) }
+
+// Parse6 reads an IPv6 prefix list.
+func Parse6(data []byte) (*List, error) { return parseFamily(data, true) }
+
+func parseFamily(data []byte, v6 bool) (*List, error) {
 	seen := make(map[netip.Prefix]struct{}, 8192)
 	sc := bufio.NewScanner(bytes.NewReader(data))
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
@@ -36,8 +42,12 @@ func Parse(data []byte) (*List, error) {
 		if err != nil {
 			return nil, fmt.Errorf("line %d: invalid CIDR %q: %w", line, text, err)
 		}
-		if !p.Addr().Is4() {
-			return nil, fmt.Errorf("line %d: only IPv4 prefixes are supported, got %q", line, text)
+		if p.Addr().Is4() == v6 {
+			fam := "IPv4"
+			if v6 {
+				fam = "IPv6"
+			}
+			return nil, fmt.Errorf("line %d: expected %s prefix, got %q", line, fam, text)
 		}
 		p = p.Masked()
 		// A /0 would swallow everything; skip it defensively.
@@ -50,18 +60,31 @@ func Parse(data []byte) (*List, error) {
 		return nil, err
 	}
 	if len(seen) == 0 {
-		return nil, fmt.Errorf("no IPv4 prefixes found")
+		return nil, fmt.Errorf("no prefixes found")
 	}
 	return &List{Prefixes: merge(seen)}, nil
 }
 
-// Load reads and parses a CIDR list file.
+// Load reads and parses an IPv4 CIDR list file.
 func Load(path string) (*List, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
 	l, err := Parse(data)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return l, nil
+}
+
+// Load6 reads and parses an IPv6 CIDR list file.
+func Load6(path string) (*List, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	l, err := Parse6(data)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
@@ -130,7 +153,10 @@ func siblingMerge(a, b netip.Prefix) (netip.Prefix, bool) {
 
 // Contains reports whether ip is in the list.
 func (l *List) Contains(ip netip.Addr) bool {
-	if l == nil || !ip.Is4() {
+	if l == nil || !ip.IsValid() {
+		return false
+	}
+	if len(l.Prefixes) > 0 && l.Prefixes[0].Addr().Is4() != ip.Is4() {
 		return false
 	}
 	i := sort.Search(len(l.Prefixes), func(i int) bool {
@@ -142,19 +168,32 @@ func (l *List) Contains(ip netip.Addr) bool {
 	return l.Prefixes[i].Contains(ip)
 }
 
-// lastAddr returns the highest address in an IPv4 prefix.
+// lastAddr returns the highest address in a prefix (IPv4 or IPv6).
 func lastAddr(p netip.Prefix) netip.Addr {
-	a := p.Addr().As4()
-	v := uint32(a[0])<<24 | uint32(a[1])<<16 | uint32(a[2])<<8 | uint32(a[3])
-	hostBits := uint(32 - p.Bits())
-	var mask uint32
-	if hostBits == 32 {
-		mask = ^uint32(0)
-	} else if hostBits > 0 {
-		mask = (uint32(1) << hostBits) - 1
+	if p.Addr().Is4() {
+		a := p.Addr().As4()
+		v := uint32(a[0])<<24 | uint32(a[1])<<16 | uint32(a[2])<<8 | uint32(a[3])
+		hostBits := uint(32 - p.Bits())
+		var mask uint32
+		if hostBits == 32 {
+			mask = ^uint32(0)
+		} else if hostBits > 0 {
+			mask = (uint32(1) << hostBits) - 1
+		}
+		v |= mask
+		return netip.AddrFrom4([4]byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)})
 	}
-	v |= mask
-	return netip.AddrFrom4([4]byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)})
+	a16 := p.Addr().As16()
+	host := 128 - p.Bits()
+	for i := len(a16) - 1; i >= 0 && host > 0; i-- {
+		n := host
+		if n > 8 {
+			n = 8
+		}
+		a16[i] |= byte((1 << uint(n)) - 1)
+		host -= n
+	}
+	return netip.AddrFrom16(a16)
 }
 
 // Lines returns the prefixes in "a.b.c.d/len" form.

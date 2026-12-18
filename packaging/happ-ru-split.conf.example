@@ -1,0 +1,10 @@
+# happ-ru-split configuration (read by happ-ru-split.service via EnvironmentFile).
+# Copy to /etc/happ-ru-split.conf and uncomment what you need.
+#
+# Override the Happ TUN interface name if it differs:
+# HAPP_RU_SPLIT_IFACE=happ-xray
+# Custom CIDR list locations:
+# HAPP_RU_SPLIT_LIST=/usr/share/happ-ru-split/ru_cidrs.txt
+# HAPP_RU_SPLIT_LIST6=/usr/share/happ-ru-split/ru_cidrs6.txt
+# Verbose logging:
+# HAPP_RU_SPLIT_DEBUG=1

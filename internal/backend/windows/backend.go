@@ -57,10 +57,12 @@ func appliedFile() string { return filepath.Join(dataDir(), "applied_routes.txt"
 
 // Apply installs direct routes for all RU prefixes through the physical
 // gateway using a single netsh script.
-func (b *Backend) Apply(ctx context.Context, list *cidrs.List, up sys.Uplink) error {
-	if list == nil || len(list.Prefixes) == 0 {
-		return errors.New("empty prefix list")
+func (b *Backend) Apply(ctx context.Context, list4, list6 *cidrs.List, up sys.Uplink) error {
+	// TODO: IPv6 routes via netsh interface ipv6 once tested on Windows.
+	if list4 == nil || len(list4.Prefixes) == 0 {
+		return errors.New("empty IPv4 prefix list")
 	}
+	list := list4
 	if !up.Gateway.IsValid() || up.Device == "" {
 		return errors.New("invalid uplink")
 	}

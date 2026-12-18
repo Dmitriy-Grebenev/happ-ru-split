@@ -29,6 +29,11 @@ func ApplyEnabled(ctx context.Context, on bool) error {
 	return errors.New("enabling/disabling the service on Windows is not implemented yet")
 }
 
+// UpdateList is not implemented on Windows yet.
+func UpdateList(ctx context.Context) error {
+	return errors.New("updating the list through the GUI is not implemented on Windows yet")
+}
+
 // DefaultStateFile returns the per-machine state path.
 func DefaultStateFile() string {
 	dir := os.Getenv("ProgramData")
@@ -36,4 +41,9 @@ func DefaultStateFile() string {
 		dir = `C:\ProgramData`
 	}
 	return filepath.Join(dir, "happ-ru-split", "state.json")
+}
+
+// Doctor is a stub on Windows.
+func Doctor(ctx context.Context) []Check {
+	return []Check{{Name: "Windows", Status: "WARN", Detail: "doctor is not implemented on Windows yet"}}
 }

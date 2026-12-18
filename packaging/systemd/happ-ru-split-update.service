@@ -5,5 +5,5 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/bin/happ-ru-split update-cidrs --list /usr/local/share/happ-ru-split/ru_cidrs.txt
+ExecStart=/usr/bin/happ-ru-split update-cidrs --list /usr/share/happ-ru-split/ru_cidrs.txt --list6 /usr/share/happ-ru-split/ru_cidrs6.txt
 # A running daemon notices the new file and re-applies the set automatically.
