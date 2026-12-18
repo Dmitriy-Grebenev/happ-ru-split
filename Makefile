@@ -1,5 +1,5 @@
 BIN := happ-ru-split
-VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null | sed 's/^v//' || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 # Gio can use Vulkan on Wayland when its headers are present; the EGL/X11
 # backend needs no extra development packages, so disable Vulkan by default.

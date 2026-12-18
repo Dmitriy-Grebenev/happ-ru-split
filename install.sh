@@ -30,6 +30,11 @@ TMPDIR=""
 cleanup_tmp() { [ -n "$TMPDIR" ] && rm -rf "$TMPDIR"; }
 trap cleanup_tmp EXIT
 
+PIPED=0
+if [ -z "${BASH_SOURCE[0]:-}" ]; then
+    PIPED=1
+fi
+
 detect_dir() {
     if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "$(dirname "${BASH_SOURCE[0]}")/install.sh" ]; then
         (cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -89,8 +94,9 @@ if [ "${1:-}" = "--uninstall" ]; then
     exit 0
 fi
 
-# Standalone (piped or copied without the repo files): download the release.
-if [ ! -f "$DIR/packaging/happ-ru-split.desktop" ] || [ ! -f "$DIR/data/ru_cidrs.txt" ]; then
+# Standalone (piped or copied without the repo files): always use the release,
+# even if the current directory happens to look like a checkout.
+if [ "$PIPED" -eq 1 ] || [ ! -f "$DIR/packaging/happ-ru-split.desktop" ] || [ ! -f "$DIR/data/ru_cidrs.txt" ]; then
     fetch_release
 fi
 
